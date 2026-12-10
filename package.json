@@ -1,0 +1,22 @@
+{
+  "name": "naukri-jev-fit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Score Naukri job cards against your resume using the Jev decision model",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/build.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.ts",
+    "check": "npm run typecheck && npm test",
+    "verify:build": "esbuild src/dev/verify-selectors.ts --bundle --format=iife --target=chrome120 --outfile=dist-dev/verify-selectors.js"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.287",
+    "@types/node": "^26.6.12",
+    "esbuild": "^0.24.0",
+    "linkedom": "^0.18.5",
+    "typescript": "^5.7.2"
+  }
+}

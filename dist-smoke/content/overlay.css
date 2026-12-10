@@ -1,0 +1,106 @@
+/* --------------------------------------------------------------------------
+   Overlay for Naukri search-result cards.
+
+   Everything is namespaced .njv-* and applied with box-shadow rather than
+   border: adding a real border would change each card's box size and shift
+   Naukri's grid. inset box-shadow paints inside the existing box instead.
+   -------------------------------------------------------------------------- */
+
+.njv-card {
+  position: relative !important;
+  transition: box-shadow 140ms ease, opacity 140ms ease;
+}
+
+.njv-green  { box-shadow: inset 4px 0 0 0 #16a34a, 0 0 0 1px rgba(22,163,74,.22) !important; }
+.njv-orange { box-shadow: inset 4px 0 0 0 #ea580c, 0 0 0 1px rgba(234,88,12,.22) !important; }
+.njv-red    { box-shadow: inset 4px 0 0 0 #dc2626, 0 0 0 1px rgba(220,38,38,.22) !important; }
+.njv-grey   { box-shadow: inset 4px 0 0 0 #9ca3af !important; }
+
+.njv-pending {
+  box-shadow: inset 4px 0 0 0 #cbd5e1 !important;
+  animation: njv-pulse 1.1s ease-in-out infinite;
+}
+@keyframes njv-pulse { 0%,100% { opacity: 1 } 50% { opacity: .72 } }
+
+/* Red cards fade so the eye skips them without the card vanishing. */
+.njv-fade   { opacity: .62 !important; }
+.njv-fade:hover { opacity: 1 !important; }
+.njv-hidden { display: none !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  .njv-card { transition: none; }
+  .njv-pending { animation: none; }
+}
+
+/* --- badge --------------------------------------------------------------- */
+
+.njv-badge {
+  position: absolute !important;
+  top: 10px; right: 10px;
+  z-index: 5;
+  min-width: 46px;
+  padding: 3px 8px;
+  border: 0; border-radius: 999px;
+  font: 600 11px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  letter-spacing: .01em;
+  color: #fff;
+  cursor: pointer;
+  opacity: .92;
+}
+.njv-badge:hover { opacity: 1; }
+.njv-badge:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; }
+
+.njv-badge[data-colour="green"]  { background: #16a34a; }
+.njv-badge[data-colour="orange"] { background: #ea580c; }
+.njv-badge[data-colour="red"]    { background: #dc2626; }
+.njv-badge[data-colour="grey"]   { background: #6b7280; }
+
+/* --- Tier 2 panel ------------------------------------------------------- */
+
+.njv-panel {
+  margin: 10px 0 2px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  font: 13px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: #1e293b;
+}
+.njv-panel h4 {
+  margin: 10px 0 5px;
+  font-size: 11px; font-weight: 700;
+  text-transform: uppercase; letter-spacing: .06em;
+  color: #64748b;
+}
+.njv-panel-loading, .njv-panel-error { color: #64748b; }
+.njv-panel-error { color: #b91c1c; }
+
+.njv-panel-verdict { font-weight: 600; font-size: 13.5px; }
+.njv-panel-note { margin: 8px 0 0; color: #475569; }
+
+.njv-panel-grid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 4px;
+}
+@media (max-width: 720px) { .njv-panel-grid { grid-template-columns: 1fr; } }
+
+.njv-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.njv-chip {
+  padding: 2px 7px; border-radius: 4px;
+  font-size: 11.5px; font-weight: 500;
+}
+.njv-have .njv-chip { background: #dcfce7; color: #14532d; }
+.njv-lack .njv-chip { background: #fee2e2; color: #7f1d1d; }
+
+.njv-panel-list { margin: 0; padding-left: 18px; }
+.njv-panel-list li { margin: 2px 0; }
+
+.njv-panel-quote {
+  margin: 0; padding: 8px 11px;
+  border-left: 3px solid #cbd5e1;
+  background: #fff; color: #334155; font-style: italic;
+}
+.njv-panel-foot {
+  margin-top: 10px; padding-top: 8px;
+  border-top: 1px solid #e2e8f0;
+  font-size: 11px; color: #94a3b8;
+}

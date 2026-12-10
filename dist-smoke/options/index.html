@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Naukri Job Fit — Settings</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>Naukri Job Fit</h1>
+    <p class="sub">Scores job cards against your profile using <strong>Jev</strong>, a decision
+      model, and paints a red / orange / green bar on each card as you scroll.</p>
+  </header>
+
+  <section>
+    <h2>1 · OpenRouter key</h2>
+    <p class="hint">One key covers both Jev and the chat model. Use a
+      <strong>dedicated key with a spend limit</strong>, not your main one — it is stored in this
+      browser profile and is readable by anyone with access to it or to devtools.</p>
+    <label for="apiKey">API key</label>
+    <input id="apiKey" type="password" spellcheck="false" autocomplete="off" placeholder="sk-or-v1-…">
+    <div class="row">
+      <div class="col">
+        <label for="jevModel">Decision model (scoring)</label>
+        <input id="jevModel" type="text" spellcheck="false" placeholder="typesafe/jev-1.14">
+      </div>
+      <div class="col">
+        <label for="chatModel">Chat model (profile + deep dive)</label>
+        <input id="chatModel" type="text" spellcheck="false" placeholder="anthropic/claude-sonnet-5-5">
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>2 · Your profile</h2>
+    <p class="hint">Write Markdown. It is converted to JSON once and cached — not re-parsed per
+      job. Keep it tight: this JSON is resent on every scoring call, and accuracy drops when the
+      model has to wade through detail that does not bear on fit.</p>
+    <textarea id="profileMd" rows="18" spellcheck="false"></textarea>
+    <div class="bar">
+      <button id="parseBtn" class="primary" type="button">Parse profile</button>
+      <button id="templateBtn" type="button">Insert template</button>
+      <span id="tokenCount" class="count"></span>
+    </div>
+    <div id="parseMsg" class="msg" hidden></div>
+    <details id="jsonBox" hidden>
+      <summary>Parsed JSON <span id="profileVer" class="ver"></span></summary>
+      <pre id="profileJson"></pre>
+    </details>
+  </section>
+
+  <section>
+    <h2>3 · Thresholds</h2>
+    <p class="hint">Jev returns a fit score from 0 to 3. These cutoffs turn it into a colour.
+      Tune them after you have seen a few hundred cards — the defaults are a starting guess,
+      not a calibration.</p>
+    <div class="slider">
+      <label for="thGreen">Green at or above</label>
+      <input id="thGreen" type="range" min="0" max="3" step="0.05">
+      <output id="thGreenOut"></output>
+    </div>
+    <div class="slider">
+      <label for="thOrange">Orange at or above</label>
+      <input id="thOrange" type="range" min="0" max="3" step="0.05">
+      <output id="thOrangeOut"></output>
+    </div>
+    <div class="slider">
+      <label for="thConf">Grey below confidence</label>
+      <input id="thConf" type="range" min="0" max="1" step="0.01">
+      <output id="thConfOut"></output>
+    </div>
+    <div class="slider">
+      <label for="thDeal">Red when dealbreaker above</label>
+      <input id="thDeal" type="range" min="0" max="1" step="0.01">
+      <output id="thDealOut"></output>
+    </div>
+    <p class="hint small">Grey means the model was not confident enough to call it. That is a
+      real answer, not a failure — read those listings yourself.</p>
+  </section>
+
+  <section>
+    <h2>4 · Display</h2>
+    <label class="check"><input id="enabled" type="checkbox"> Scoring on</label>
+    <label class="check"><input id="fadeRed" type="checkbox"> Fade poor matches</label>
+    <label class="check"><input id="hideRed" type="checkbox"> Hide poor matches entirely</label>
+    <hr>
+    <label class="check"><input id="offlineMode" type="checkbox"> Offline mode — score locally, no API calls</label>
+    <p class="hint small">Uses keyword overlap instead of Jev. Free, instant, and much blunter:
+      it cannot tell that Playwright experience transfers to Cypress. Good for previewing the UI,
+      and as a baseline to check whether Jev is worth its cost on your own labels.</p>
+  </section>
+
+  <footer>
+    <button id="saveBtn" class="primary" type="button">Save settings</button>
+    <button id="clearBtn" class="danger" type="button">Clear cached verdicts</button>
+    <span id="saveMsg" class="msg inline" hidden></span>
+  </footer>
+
+  <p class="disclaimer">The border is a <strong>screening aid</strong>, not a verdict. Tier 1
+    scores a ~150-character excerpt from the card, not the full posting. Nothing here applies to
+    jobs, saves them, or changes your Naukri account.</p>
+</main>
+<script type="module" src="options.js"></script>
+</body>
+</html>
