@@ -1,5 +1,5 @@
 import type { Colour, DeepAnalysis, JobCard, Settings, Verdict } from '../shared/types.ts';
-import { extractCard, SEL } from './extract.ts';
+import { ANY_CARD, extractCard } from './extract.ts';
 
 // ---------------------------------------------------------------------------
 // Search-results page. Observes cards, asks the worker to score them, paints
@@ -162,7 +162,7 @@ const io = new IntersectionObserver(
 );
 
 function attachAll(): void {
-  for (const el of document.querySelectorAll<HTMLElement>(SEL.card)) {
+  for (const el of document.querySelectorAll<HTMLElement>(ANY_CARD)) {
     const jobId = el.dataset['jobId'];
     if (!jobId) continue;
     // Naukri's client-side router recycles card nodes for different jobs, so
@@ -172,6 +172,10 @@ function attachAll(): void {
       el.classList.remove(...COLOUR_CLASSES, 'njv-fade', 'njv-hidden');
       el.querySelector('.njv-badge')?.remove();
       el.querySelector('.njv-panel')?.remove();
+      // observe() on an already-observed node does nothing, so a recycled
+      // card that is still on screen would never get a fresh entry and would
+      // sit there blank. Drop it first to force one.
+      io.unobserve(el);
     }
     el.dataset['njvFor'] = jobId;
     io.observe(el);
@@ -195,7 +199,7 @@ async function boot(): Promise<void> {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local' || !changes['settings']) return;
     settings = changes['settings'].newValue as Settings;
-    for (const el of document.querySelectorAll<HTMLElement>(SEL.card)) {
+    for (const el of document.querySelectorAll<HTMLElement>(ANY_CARD)) {
       const id = el.dataset['jobId'];
       const st = id ? states.get(id) : undefined;
       if (st && st !== 'pending') paint(el, st);

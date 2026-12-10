@@ -8,6 +8,12 @@ import type { JobCard, JobDetail, Range } from '../shared/types.ts';
 //
 //   Search results (SRP)  - plain, stable class names: .srp-jobtuple-wrapper,
 //                           .comp-name, .tags-gt. Safe to match exactly.
+//   Recommended jobs      - the older "jobTuple" layout, still used behind
+//                           login at /mnjuser/recommendedjobs. Different
+//                           markup entirely, NOT a variant of the SRP card.
+//                           Note the trap: `.job-desc` is the teaser on the
+//                           SRP but the experience/salary/location row here,
+//                           so the two sets must never be merged.
 //   Job detail page       - CSS-module names with a build hash appended, e.g.
 //                           styles_JDC__dang-inner-html__h0K4t. The hash
 //                           CHANGES on every Naukri rebuild, so these must be
@@ -30,6 +36,34 @@ export const SEL = {
   tags: 'ul.tags-gt li',
   postedAgo: '.job-post-day',
 } as const;
+
+/**
+ * Recommended-jobs cards (/mnjuser/recommendedjobs), which use Naukri's older
+ * `jobTuple` markup. Same fields, different names.
+ */
+export const REC_SEL = {
+  card: 'article.jobTuple[data-job-id]',
+  /** The <p> carries the full title; the <a> carries the href. */
+  title: 'p.title',
+  titleLink: 'a.jt-title-link',
+  // The company name is a <button> when the company has an AmbitionBox
+  // rating and a plain <span> when it does not; both carry .subTitle.
+  company: '.companyWrapper .subTitle',
+  // A consultancy listing adds a second "Posted by X" button as a direct
+  // child of .companyInfo, beside (not inside) the company wrapper.
+  postedBy: '.companyInfo > button[title]',
+  rating: '.starRating .typ-12Bold',
+  reviews: 'a.reviewsCount',
+  experience: 'ul.job-desc li.experience',
+  salary: 'ul.job-desc li.salary',
+  location: 'ul.job-desc li.location',
+  teaser: '.job-description span',
+  tags: 'ul.tags li',
+  postedAgo: '.jobTupleFooter .type span.fw500',
+} as const;
+
+/** Matches a card in either listing layout. */
+export const ANY_CARD = `${SEL.card}, ${REC_SEL.card}`;
 
 /** Detail-page selectors. Substring form only - see the note above. */
 export const DETAIL_SEL = {
@@ -143,38 +177,59 @@ export function cleanTeaser(text: string | null): string | null {
  * optional: consultancy listings omit the rating and the company href, and
  * most listings omit salary.
  */
+/** Which listing layout is this card in? */
+export function layoutOf(el: Element): 'srp' | 'recommended' {
+  return el.matches(REC_SEL.card) ? 'recommended' : 'srp';
+}
+
 export function extractCard(el: Element): JobCard {
   const jobId = el.getAttribute('data-job-id');
   if (!jobId) throw new Error('extractCard: element has no data-job-id');
 
-  const titleEl = el.querySelector(SEL.title);
-  const experienceText = titleOrText(el, SEL.experience);
-  const salaryText = titleOrText(el, SEL.salary);
-  const locationText = titleOrText(el, SEL.location);
+  const rec = layoutOf(el) === 'recommended';
+  const S = rec ? REC_SEL : SEL;
+
+  // On the SRP the title anchor carries both text and href. On recommended
+  // jobs they are split across a <p> and a separate <a>.
+  const titleEl = el.querySelector(S.title);
+  const linkEl = rec ? el.querySelector(REC_SEL.titleLink) : titleEl;
+
+  const experienceText = titleOrText(el, S.experience);
+  const salaryText = titleOrText(el, S.salary);
+  const locationText = titleOrText(el, S.location);
   const { workMode, locations } = parseLocation(locationText);
 
-  const postedByRaw = titleOrText(el, SEL.postedBy);
+  const company = titleOrText(el, S.company) ?? '';
+
+  // Naukri shows a "Posted by X" line only when a recruiter or consultancy
+  // account posted the listing, and X is often the same name as the company.
+  // That repetition is cosmetic: the line's PRESENCE is the staffing signal
+  // (it reaches Jev as posted_by_staffing_firm), so it is kept either way.
+  const postedByRaw = titleOrText(el, S.postedBy);
+  const postedBy = postedByRaw
+    ? postedByRaw.replace(/^posted by\s*/i, '').trim() || null
+    : null;
 
   return {
     jobId,
-    title: titleEl?.getAttribute('title')?.trim() || txt(el, SEL.title) || '',
-    url: titleEl?.getAttribute('href') ?? '',
-    company: titleOrText(el, SEL.company) ?? '',
+    title: titleEl?.getAttribute('title')?.trim() || txt(el, S.title) || '',
+    url: linkEl?.getAttribute('href') ?? '',
+    company,
     // "Posted by Careernet" -> "Careernet"
-    postedBy: postedByRaw ? postedByRaw.replace(/^posted by\s*/i, '').trim() || null : null,
-    companyRating: num(txt(el, SEL.rating)),
-    reviewCount: num(txt(el, SEL.reviews)),
+    postedBy,
+    companyRating: num(txt(el, S.rating)),
+    reviewCount: num(txt(el, S.reviews)),
     experienceText,
     experienceYears: parseExperience(experienceText),
     salaryText,
     salaryLpa: parseSalaryLpa(salaryText),
     workMode,
     locations,
-    skillTags: [...el.querySelectorAll(SEL.tags)]
+    skillTags: [...el.querySelectorAll(S.tags)]
       .map((n) => (n.textContent ?? '').replace(/\s+/g, ' ').trim())
       .filter(Boolean),
-    teaser: cleanTeaser(txt(el, SEL.teaser)),
-    postedAgo: txt(el, SEL.postedAgo),
+    teaser: cleanTeaser(rec ? titleOrText(el, S.teaser) : txt(el, S.teaser)),
+    postedAgo: txt(el, S.postedAgo),
   };
 }
 

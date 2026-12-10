@@ -1,17 +1,18 @@
-import { extractCard, SEL } from '../content/extract.ts';
+import { ANY_CARD, extractCard, layoutOf, REC_SEL, SEL } from '../content/extract.ts';
 import type { JobCard } from '../shared/types.ts';
 
 // ---------------------------------------------------------------------------
 // Selector health check. Build it with `npm run verify:build`, then paste
-// dist-dev/verify-selectors.js into the devtools console on any Naukri search
-// results page. It reports how many cards parsed and which fields came back
-// empty across the page.
+// dist-dev/verify-selectors.js into the devtools console on any Naukri
+// listing page - search results or /mnjuser/recommendedjobs. It reports how
+// many cards parsed, in which layout, and which fields came back empty.
 //
 // Run this first whenever colours stop appearing: Naukri changing its markup
 // is far and away the most likely cause.
 // ---------------------------------------------------------------------------
 
 type Report = {
+  layout: { srp: number; recommended: number };
   cardsFound: number;
   parsed: number;
   failed: number;
@@ -21,7 +22,11 @@ type Report = {
 };
 
 function run(): Report {
-  const cards = [...document.querySelectorAll<HTMLElement>(SEL.card)];
+  const cards = [...document.querySelectorAll<HTMLElement>(ANY_CARD)];
+  const layout = {
+    srp: cards.filter((e) => layoutOf(e) === 'srp').length,
+    recommended: cards.filter((e) => layoutOf(e) === 'recommended').length,
+  };
   const jobs: JobCard[] = [];
   let failed = 0;
 
@@ -60,7 +65,7 @@ function run(): Report {
 
   const verdict =
     cards.length === 0
-      ? `BROKEN: no cards matched "${SEL.card}" - the card selector needs updating`
+      ? `BROKEN: no cards matched "${SEL.card}" or "${REC_SEL.card}" - the card selector needs updating`
       : broken.length
         ? `BROKEN: these selectors return nothing on most cards: ${broken.join(', ')}`
         : failed > 0
@@ -68,6 +73,7 @@ function run(): Report {
           : `OK: all ${jobs.length} cards parsed`;
 
   const report: Report = {
+    layout,
     cardsFound: cards.length,
     parsed: jobs.length,
     failed,
@@ -76,7 +82,7 @@ function run(): Report {
     verdict,
   };
 
-  console.log(`[naukri-jev] ${verdict}`);
+  console.log(`[naukri-jev] ${verdict} (srp ${layout.srp}, recommended ${layout.recommended})`);
   console.table(
     jobs.slice(0, 10).map((j) => ({
       id: j.jobId, title: j.title.slice(0, 34), company: j.company.slice(0, 20),

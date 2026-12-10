@@ -6,7 +6,8 @@ import { parseHTML } from 'linkedom';
 
 import {
   extractCard, extractDetail, jobIdFromUrl,
-  parseExperience, parseSalaryLpa, parseLocation, cleanTeaser, SEL,
+  parseExperience, parseSalaryLpa, parseLocation, cleanTeaser, layoutOf,
+  ANY_CARD, SEL, REC_SEL,
 } from '../src/content/extract.ts';
 
 const fixture = (name: string) =>
@@ -14,8 +15,8 @@ const fixture = (name: string) =>
 
 function cardFrom(name: string): Element {
   const { document } = parseHTML(`<body>${fixture(name)}</body>`);
-  const el = document.querySelector(SEL.card);
-  assert.ok(el, `fixture ${name} has no card matching ${SEL.card}`);
+  const el = document.querySelector(ANY_CARD);
+  assert.ok(el, `fixture ${name} has no card matching ${ANY_CARD}`);
   return el as unknown as Element;
 }
 
@@ -193,4 +194,112 @@ test('extractDetail returns null while the JD is still rendering', () => {
   const { document } = parseHTML(
     '<body><div class="styles_JDC__dang-inner-html__h0K4t">loading</div></body>');
   assert.equal(extractDetail(document as unknown as ParentNode, DETAIL_URL), null);
+});
+
+// --- recommended-jobs layout ---------------------------------------------
+//
+// /mnjuser/recommendedjobs uses Naukri's older `jobTuple` markup. These
+// fixtures are real cards captured from a logged-in session.
+
+test('ANY_CARD matches a recommended-jobs card, SEL.card does not', () => {
+  const { document } = parseHTML(`<body>${fixture('rec-card-with-rating.html')}</body>`);
+  assert.equal(document.querySelectorAll(SEL.card).length, 0,
+    'the SRP selector must not match the older layout');
+  assert.equal(document.querySelectorAll(REC_SEL.card).length, 1);
+  assert.equal(document.querySelectorAll(ANY_CARD).length, 1);
+});
+
+test('layoutOf tells the two apart', () => {
+  assert.equal(layoutOf(cardFrom('rec-card-with-rating.html')), 'recommended');
+  assert.equal(layoutOf(cardFrom('card-with-salary.html')), 'srp');
+});
+
+test('extracts a recommended-jobs card in full', () => {
+  const c = extractCard(cardFrom('rec-card-with-rating.html'));
+  assert.match(c.jobId, /^\d+$/);
+  assert.ok(c.title.length > 3, `title was ${JSON.stringify(c.title)}`);
+  assert.ok(c.company.length > 1, `company was ${JSON.stringify(c.company)}`);
+  // The company name must not swallow the rating and review count that sit
+  // beside it in the same wrapper.
+  assert.doesNotMatch(c.company, /rating|reviews/i);
+  assert.match(c.url, /^(https?:)?\/\//.test(c.url) ? /./ : /^\/job-listings-/);
+  assert.ok(c.experienceText, 'experience missing');
+  assert.ok(c.locations.length > 0, 'locations missing');
+  assert.ok(c.skillTags.length > 0, 'skill tags missing');
+  assert.ok(c.postedAgo, 'postedAgo missing');
+});
+
+test('recommended-jobs teaser is the description, not the exp/salary row', () => {
+  const c = extractCard(cardFrom('rec-card-with-rating.html'));
+  assert.ok(c.teaser, 'teaser missing');
+  // `.job-desc` means the teaser on the SRP but the exp/salary/location row
+  // here. Getting this wrong silently feeds the model the wrong text.
+  assert.doesNotMatch(c.teaser!, /^\s*\d+-\d+\s*Yrs/i,
+    `teaser picked up the exp row: ${c.teaser}`);
+});
+
+test('recommended-jobs card without a rating still extracts', () => {
+  const c = extractCard(cardFrom('rec-card-no-rating.html'));
+  assert.equal(c.companyRating, null);
+  assert.ok(c.title.length > 3);
+  assert.ok(c.company.length > 1, `company was ${JSON.stringify(c.company)}`);
+  assert.ok(c.experienceText, 'experience missing');
+});
+
+test('recommended-jobs consultancy listing yields company and postedBy apart', () => {
+  const c = extractCard(cardFrom('rec-card-no-rating.html'));
+  // The hiring company and the staffing firm are two different fields; the
+  // model is told who is actually hiring, so these must not be conflated.
+  assert.ok(c.postedBy, 'postedBy missing on a consultancy listing');
+  assert.doesNotMatch(c.postedBy!, /^posted by/i, 'the prefix should be stripped');
+  assert.notEqual(c.company, c.postedBy);
+  assert.doesNotMatch(c.company, /^posted by/i);
+});
+
+test('a direct-employer recommended card has no postedBy', () => {
+  const c = extractCard(cardFrom('rec-card-with-rating.html'));
+  assert.equal(c.postedBy, null);
+});
+
+test('a repeated "Posted by <same company>" is still a staffing signal', () => {
+  // Naukri renders this line only for recruiter/consultancy postings, and
+  // often repeats the company name in it. The line's presence is the signal
+  // (it reaches Jev as posted_by_staffing_firm), so it must survive.
+  const html = `<article class="jobTuple" data-job-id="1">
+      <p class="title" title="QA Engineer">QA Engineer</p>
+      <a class="jt-title-link" href="/job-listings-x-1">QA Engineer</a>
+      <div class="companyInfo">
+        <span class="companyWrapper">
+          <button class="subTitle" title="Pratiti Technologies">Pratiti Technologies</button>
+        </span>
+        <button title="Posted by PRATITI technologies">Posted by PRATITI technologies</button>
+      </div>
+      <ul class="job-desc"><li class="experience">3-5 Yrs</li>
+        <li class="salary">Not disclosed</li><li class="location">Pune</li></ul>
+      <ul class="tags"><li>Selenium</li></ul>
+    </article>`;
+  const { document } = parseHTML(`<body>${html}</body>`);
+  const c = extractCard(document.querySelector(ANY_CARD) as unknown as Element);
+  assert.equal(c.company, 'Pratiti Technologies');
+  assert.equal(c.postedBy, 'PRATITI technologies', 'the staffing signal must survive');
+});
+
+test('recommended-jobs consultancy keeps the hiring firm and the poster apart', () => {
+  const html = `<article class="jobTuple" data-job-id="2">
+      <p class="title" title="QA Engineer">QA Engineer</p>
+      <a class="jt-title-link" href="/job-listings-x-2">QA Engineer</a>
+      <div class="companyInfo">
+        <span class="companyWrapper">
+          <span class="subTitle" title="Top B2B MNC">Top B2B MNC</span>
+        </span>
+        <button title="Posted by Kaizen Sra Technologies">Posted by Kaizen Sra Technologies</button>
+      </div>
+      <ul class="job-desc"><li class="experience">3-5 Yrs</li>
+        <li class="salary">Not disclosed</li><li class="location">Pune</li></ul>
+      <ul class="tags"><li>Selenium</li></ul>
+    </article>`;
+  const { document } = parseHTML(`<body>${html}</body>`);
+  const c = extractCard(document.querySelector(ANY_CARD) as unknown as Element);
+  assert.equal(c.company, 'Top B2B MNC');
+  assert.equal(c.postedBy, 'Kaizen Sra Technologies');
 });
