@@ -71,9 +71,52 @@ Tier 1 reads only the ~150-character excerpt Naukri puts on the card. That is wh
 
 ## Calibrate before you trust it
 
-The default thresholds are a starting guess, not a calibration. Hand-label ~200 cards
-green/orange/red yourself, then move the sliders in Settings until the extension agrees with
-you. Until you've done that, the colours are the model's taste rather than yours.
+The default thresholds are a starting guess. Until you fit them to your own judgement, the
+colours are the model's taste rather than yours.
+
+Calibration is built into the extension. Open the popup and hit **Calibrate thresholds**, or
+go to Settings → Thresholds → **Calibrate**. Three steps on one page.
+
+**1. Label.** Every card the extension sees while you scroll is remembered, so the set builds
+itself as you browse — you do not have to capture anything. Triage them: **1** apply,
+**2** maybe, **3** skip, arrows to move back and forth. Labels save as you go and the page
+resumes where you left off. Label as *you* would triage, not as you think the model should.
+
+Aim for 60 or more before the numbers mean much; 100+ is better. Below about 30 the page says
+so rather than pretending.
+
+**2. Fit.** Scores your labelled cards with Jev, then searches every combination of cut-offs
+for the one that best reproduces your labels. It shows your current cut-offs beside the fitted
+ones — agreement, mistake cost, serious misses — and a confusion matrix of where it still
+disagrees. Roughly **$0.0000339 a card**, so 100 cards is about a third of a cent. Cards
+already scored while browsing are reused free.
+
+The fit does not optimise plain accuracy, because the mistakes do not cost the same. Calling a
+good job red means you never see it, so that is weighted heaviest; calling a bad job green
+costs you an application. Being one step off is cheap. Grey is charged as an honest
+abstention, never as a full miss.
+
+It also fits the **free local keyword scorer** on the same labels and tells you which won. If
+keyword overlap tracks your judgement as well as Jev does, you should know that rather than
+keep paying — switch on Offline mode instead.
+
+If the fit cannot beat your current cut-offs it says so and recommends changing nothing.
+
+**3. Apply.** One button writes the numbers into Settings and clears the verdict cache, so
+cards are re-coloured with the new lines as you scroll. You can still adjust them by hand
+afterwards.
+
+Do it once. Re-run it when your profile changes, or when the colours start feeling wrong.
+
+### Working on the calibration page itself
+
+```bash
+npm run preview:calibrate
+```
+
+Serves the real page at http://127.0.0.1:8788 with the `chrome.*` APIs stubbed and a corpus of
+109 real captured cards behind them, so you can iterate on it without reloading the extension.
+It uses the genuine fitter and the genuine card renderer — only the transport is faked.
 
 ## Commands
 
@@ -85,10 +128,11 @@ npm run check
 | --- | --- |
 | `npm run build` | Build to `dist/` |
 | `npm run dev` | Build and watch |
-| `npm test` | 47 unit tests, run straight off the TypeScript source |
+| `npm test` | 77 unit tests, run straight off the TypeScript source |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run check` | Typecheck then test |
 | `npm run verify:build` | Build the selector health check (see below) |
+| `npm run preview:calibrate` | The calibration page outside Chrome, against the real corpus |
 
 ## When colours stop appearing
 
@@ -141,12 +185,16 @@ src/
 │  ├─ jev.ts          Decisions API client + question construction
 │  ├─ chat.ts         profile parsing + deep analysis
 │  ├─ queue.ts        LIFO queue, concurrency cap, backoff
-│  └─ store.ts        IndexedDB cache, settings, stats
+│  └─ store.ts        IndexedDB: cache, settings, stats, cards, labels
 ├─ shared/
 │  ├─ types.ts
+│  ├─ calibrate.ts    the fitter. Shared by the page, the CLI and the tests
+│  ├─ heuristic.ts    free local scorer, used by offline mode and as a baseline
 │  └─ verdict.ts    ★ score -> colour. Pure, and heavily tested
+├─ calibrate/         label, fit, apply — the in-extension calibration page
 ├─ options/           settings UI
 ├─ popup/             stats, pause, legend
 └─ dev/
-   └─ verify-selectors.ts
+   ├─ verify-selectors.ts
+   └─ preview-calibrate.ts
 ```

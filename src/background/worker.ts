@@ -6,9 +6,11 @@ import { errorVerdict, toVerdict } from '../shared/verdict.ts';
 import { heuristicScore } from '../shared/heuristic.ts';
 import { decideColour } from '../shared/verdict.ts';
 import {
-  bumpStats, clearCache, getCachedAnalysis, getCachedVerdict, getSettings, getStats,
-  hashProfile, putAnalysis, putVerdict, resetStats, saveSettings,
+  bumpStats, clearCache, clearCorpus, clearLabels, getAnswers, getCachedAnalysis,
+  getCachedVerdict, getCards, getLabels, getSettings, getStats, hashProfile,
+  putAnalysis, putAnswers, putVerdict, rememberCard, resetStats, saveSettings, setLabel,
 } from './store.ts';
+import { fitThresholds, type Label, type LabelledCard } from '../shared/calibrate.ts';
 
 // ---------------------------------------------------------------------------
 // The service worker is the only place the API key is ever read. Content
@@ -22,6 +24,11 @@ const queue = new Queue(4);
 
 async function score(job: JobCard): Promise<Verdict> {
   const s = await getSettings();
+
+  // Remember every card we are shown, whatever happens next. Browsing Naukri
+  // normally is what builds the calibration corpus, so this must happen even
+  // when scoring is paused or unconfigured.
+  void rememberCard(job);
 
   if (!s.enabled) return errorVerdict(job.jobId, s.profileVersion, 'Scoring is paused');
   if (!s.profileJson) return errorVerdict(job.jobId, s.profileVersion, 'No profile yet - open Settings');
@@ -68,6 +75,9 @@ async function score(job: JobCard): Promise<Verdict> {
 
     const verdict = toVerdict(job.jobId, res, s.thresholds, s.profileVersion);
     void putVerdict(verdict);
+    // Keep the raw answers too: re-fitting thresholds must never re-pay for
+    // scoring a card we have already scored.
+    void putAnswers(job.jobId, s.jevModel, s.profileVersion, res.answers);
     void bumpStats({ scored: 1, cost: res.usage?.cost ?? 0, colour: verdict.colour });
     return verdict;
   } catch (e) {
@@ -158,6 +168,91 @@ async function handleParseProfile(markdown: string) {
   return { profile, version };
 }
 
+// --- calibration ----------------------------------------------------------
+
+async function getCorpus() {
+  const s = await getSettings();
+  const [cards, labels, answers] = await Promise.all([
+    getCards(), getLabels(), getAnswers(s.jevModel, s.profileVersion),
+  ]);
+  cards.sort((a, b) => b.seenAt - a.seenAt);
+  return {
+    cards,
+    labels,
+    scoredIds: Object.keys(answers),
+    thresholds: s.thresholds,
+    model: s.jevModel,
+    hasKey: Boolean(s.apiKey),
+    hasProfile: Boolean(s.profileJson),
+    offlineMode: s.offlineMode,
+  };
+}
+
+/**
+ * Score every labelled card that has no Jev answers yet, then fit thresholds
+ * to the user's labels. Cards already scored cost nothing.
+ */
+async function runFit(onProgress?: (done: number, total: number) => void) {
+  const s = await getSettings();
+  if (!s.profileJson) throw new Error('No profile yet — parse one in Settings first.');
+  if (!s.apiKey) throw new Error('Calibration needs an OpenRouter API key.');
+
+  const [cards, labels, existing] = await Promise.all([
+    getCards(), getLabels(), getAnswers(s.jevModel, s.profileVersion),
+  ]);
+  const labelled = cards.filter((c) => labels[c.jobId]);
+  if (!labelled.length) throw new Error('Label some cards first.');
+
+  const todo = labelled.filter((c) => !existing[c.jobId]);
+  let done = 0, spent = 0, failed = 0;
+
+  await Promise.all(
+    todo.map((c) =>
+      queue
+        .push(`fit:${c.jobId}`, (signal) =>
+          withRetry((sig) => callJev(buildRequest(c, s.profileJson!, s.jevModel), s.apiKey, sig), {
+            signal, attempts: 4, baseMs: 800,
+            retryable: (e) => e instanceof JevError && e.retryable,
+          }))
+        .then((res) => {
+          existing[c.jobId] = res.answers;
+          spent += res.usage?.cost ?? 0;
+          void putAnswers(c.jobId, s.jevModel, s.profileVersion, res.answers);
+        })
+        .catch(() => { failed++; })
+        .finally(() => onProgress?.(++done, todo.length)),
+    ),
+  );
+
+  const set: LabelledCard[] = labelled
+    .filter((c) => existing[c.jobId])
+    .map((c) => ({ jobId: c.jobId, label: labels[c.jobId] as Label, answers: existing[c.jobId]! }));
+
+  if (!set.length) throw new Error('No cards could be scored — check the API key and your credit.');
+
+  // Fit the free local scorer on the same labels, so the page can say whether
+  // Jev is actually earning its cost or whether offline mode would do.
+  const baselineSet: LabelledCard[] = set.map((c) => {
+    const card = labelled.find((l) => l.jobId === c.jobId)!;
+    const h = heuristicScore(card, s.profileJson!);
+    return {
+      jobId: c.jobId, label: c.label,
+      answers: {
+        fit: { type: 'score', score: h.fitScore, probabilities: {}, confidence: 0.7 },
+        seniority: { type: 'choice', choice: h.seniority, probabilities: {} },
+        dealbreaker: { type: 'noul', noul: h.dealbreakerProb },
+      },
+    };
+  });
+
+  void bumpStats({ cost: spent });
+  return {
+    fit: fitThresholds(set, s.thresholds),
+    keywordFit: fitThresholds(baselineSet, s.thresholds),
+    scored: set.length, newlyScored: todo.length - failed, failed, spent,
+  };
+}
+
 // --- message routing ------------------------------------------------------
 
 type Reply = (v: unknown) => void;
@@ -203,6 +298,39 @@ chrome.runtime.onMessage.addListener((msg: Msg, _sender, reply: Reply) => {
 
     case 'RESET_CACHE':
       Promise.all([clearCache(), resetStats()]).then(() => reply({ ok: true }));
+      return true;
+
+    case 'GET_CORPUS':
+      getCorpus().then(reply);
+      return true;
+
+    case 'SET_LABEL':
+      setLabel(msg.jobId, msg.label).then(() => reply({ ok: true }));
+      return true;
+
+    case 'RUN_FIT':
+      runFit((done, total) => {
+        // Fire-and-forget progress; the page ignores it if it has moved on.
+        void chrome.runtime.sendMessage({ type: 'FIT_PROGRESS', done, total }).catch(() => {});
+      }).then(
+        (r) => reply({ ok: true, ...r }),
+        (e) => reply({ ok: false, error: e instanceof Error ? e.message : String(e) }),
+      );
+      return true;
+
+    case 'APPLY_THRESHOLDS':
+      saveSettings({ thresholds: msg.thresholds })
+        // Cached verdicts were coloured with the old cut-offs, so they must go.
+        .then(() => clearCache())
+        .then(() => reply({ ok: true }));
+      return true;
+
+    case 'CLEAR_LABELS':
+      clearLabels().then(() => reply({ ok: true }));
+      return true;
+
+    case 'CLEAR_CORPUS':
+      clearCorpus().then(() => reply({ ok: true }));
       return true;
 
     default:

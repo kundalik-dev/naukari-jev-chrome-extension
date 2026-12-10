@@ -20,6 +20,7 @@ const modules = {
   'background/worker': 'src/background/worker.ts',
   'options/options': 'src/options/options.ts',
   'popup/popup': 'src/popup/popup.ts',
+  'calibrate/calibrate': 'src/calibrate/calibrate.ts',
 };
 
 await rm(out, { recursive: true, force: true });
@@ -53,6 +54,8 @@ async function copyStatic() {
     ['src/options/options.css', 'options/options.css'],
     ['src/popup/index.html', 'popup/index.html'],
     ['src/popup/popup.css', 'popup/popup.css'],
+    ['src/calibrate/index.html', 'calibrate/index.html'],
+    ['src/calibrate/calibrate.css', 'calibrate/calibrate.css'],
   ]) {
     const dest = resolve(out, to);
     await mkdir(dirname(dest), { recursive: true });

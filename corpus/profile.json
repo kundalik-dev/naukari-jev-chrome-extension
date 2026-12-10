@@ -1,0 +1,21 @@
+{
+  "yearsExperience": 4,
+  "currentTitle": "Automation Test Engineer",
+  "baseLocation": "Pune",
+  "skillsStrong": [
+    "Selenium WebDriver", "Playwright", "TypeScript", "JavaScript", "C#", "NUnit",
+    "QF-Test", "TestComplete", "REST API", "Postman", "SQL", "SQL Server",
+    "PostgreSQL", "Page Object Model", "Git", "GitHub Actions", "Jenkins",
+    "Azure DevOps", "JIRA"
+  ],
+  "skillsRusty": ["Next.js", "React", "Tailwind CSS", "HTML", "CSS"],
+  "hardConstraints": {
+    "locationsAllowed": ["Pune", "Mumbai", "Remote"],
+    "relocation": false,
+    "minSalaryLpa": 12,
+    "excludedRoleTypes": ["manual qa", "support", "bpo", "night shift", "contract", "c2h"],
+    "noNightShift": true
+  },
+  "targetRoles": ["Automation Test Engineer", "SDET", "Senior QA Automation"],
+  "companyPreference": "Product companies strongly preferred over services and consultancy firms; a services listing is a worse match but not a dealbreaker"
+}

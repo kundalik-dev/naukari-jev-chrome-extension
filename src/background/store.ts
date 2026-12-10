@@ -1,6 +1,8 @@
 import {
-  DEFAULT_SETTINGS, type Colour, type DeepAnalysis, type Settings, type Stats, type Verdict,
+  DEFAULT_SETTINGS, type Colour, type DeepAnalysis, type JevAnswer, type JobCard,
+  type Settings, type Stats, type Verdict,
 } from '../shared/types.ts';
+import type { Label } from '../shared/calibrate.ts';
 
 // ---------------------------------------------------------------------------
 // Persistence. Two stores, on purpose:
@@ -9,9 +11,14 @@ import {
 // ---------------------------------------------------------------------------
 
 const DB_NAME = 'naukri-jev';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const VERDICTS = 'verdicts';
 const ANALYSES = 'analyses';
+/** Every card the extension has seen, so calibration has a corpus to label. */
+const CARDS = 'cards';
+/** Raw Jev answers kept for calibration, so re-fitting never re-pays. */
+const ANSWERS = 'answers';
+const LABELS = 'labels';
 
 /** Verdicts older than this are re-scored: listings get edited and filled. */
 export const TTL_MS = 14 * 24 * 60 * 60 * 1000;
@@ -28,6 +35,15 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(ANALYSES)) {
         db.createObjectStore(ANALYSES, { keyPath: 'key' });
+      }
+      if (!db.objectStoreNames.contains(CARDS)) {
+        db.createObjectStore(CARDS, { keyPath: 'jobId' }).createIndex('seenAt', 'seenAt');
+      }
+      if (!db.objectStoreNames.contains(ANSWERS)) {
+        db.createObjectStore(ANSWERS, { keyPath: 'key' });
+      }
+      if (!db.objectStoreNames.contains(LABELS)) {
+        db.createObjectStore(LABELS, { keyPath: 'jobId' });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -93,7 +109,81 @@ export async function putAnalysis(a: DeepAnalysis): Promise<void> {
 }
 
 export async function clearCache(): Promise<void> {
+  // Labels and the card corpus deliberately survive a cache clear: they are
+  // the user's own work, not a cache.
   for (const store of [VERDICTS, ANALYSES]) {
+    await tx(store, 'readwrite', (s) => s.clear()).catch(() => {});
+  }
+}
+
+// --- calibration corpus ---------------------------------------------------
+
+function all<T>(store: string): Promise<T[]> {
+  return tx<T[]>(store, 'readonly', (s) => s.getAll()).catch(() => []);
+}
+
+/**
+ * Remember a card the user scrolled past. This is what makes in-extension
+ * calibration possible without scraping anything separately: browsing Naukri
+ * normally IS the corpus capture.
+ */
+export async function rememberCard(card: JobCard): Promise<void> {
+  try {
+    await tx(CARDS, 'readwrite', (s) => s.put({ ...card, seenAt: Date.now() }));
+  } catch { /* best-effort */ }
+}
+
+export const getCards = () => all<JobCard & { seenAt: number }>(CARDS);
+
+export async function countCards(): Promise<number> {
+  return tx<number>(CARDS, 'readonly', (s) => s.count()).catch(() => 0);
+}
+
+export async function getLabels(): Promise<Record<string, Label>> {
+  const rows = await all<{ jobId: string; label: Label }>(LABELS);
+  return Object.fromEntries(rows.map((r) => [r.jobId, r.label]));
+}
+
+export async function setLabel(jobId: string, label: Label | null): Promise<void> {
+  if (label === null) {
+    await tx(LABELS, 'readwrite', (s) => s.delete(jobId)).catch(() => {});
+    return;
+  }
+  await tx(LABELS, 'readwrite', (s) => s.put({ jobId, label })).catch(() => {});
+}
+
+export async function clearLabels(): Promise<void> {
+  await tx(LABELS, 'readwrite', (s) => s.clear()).catch(() => {});
+}
+
+const answerKey = (jobId: string, model: string, profileVersion: string) =>
+  `${jobId}:${model}:${profileVersion}`;
+
+export async function getAnswers(
+  model: string,
+  profileVersion: string,
+): Promise<Record<string, Record<string, JevAnswer>>> {
+  const rows = await all<{ key: string; jobId: string; model: string; profileVersion: string; answers: Record<string, JevAnswer> }>(ANSWERS);
+  const out: Record<string, Record<string, JevAnswer>> = {};
+  for (const r of rows) {
+    if (r.model === model && r.profileVersion === profileVersion) out[r.jobId] = r.answers;
+  }
+  return out;
+}
+
+export async function putAnswers(
+  jobId: string,
+  model: string,
+  profileVersion: string,
+  answers: Record<string, JevAnswer>,
+): Promise<void> {
+  await tx(ANSWERS, 'readwrite', (s) =>
+    s.put({ key: answerKey(jobId, model, profileVersion), jobId, model, profileVersion, answers }),
+  ).catch(() => {});
+}
+
+export async function clearCorpus(): Promise<void> {
+  for (const store of [CARDS, ANSWERS, LABELS]) {
     await tx(store, 'readwrite', (s) => s.clear()).catch(() => {});
   }
 }

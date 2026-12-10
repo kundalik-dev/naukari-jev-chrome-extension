@@ -174,6 +174,10 @@ els.saveBtn.addEventListener('click', async () => {
   setTimeout(() => { els.saveMsg.hidden = true; }, 2200);
 });
 
+$<HTMLButtonElement>('calibrateBtn').addEventListener('click', () => {
+  void chrome.tabs.create({ url: chrome.runtime.getURL('calibrate/index.html') });
+});
+
 els.clearBtn.addEventListener('click', async () => {
   if (!confirm('Clear every cached verdict and reset the counters?')) return;
   await chrome.runtime.sendMessage({ type: 'RESET_CACHE' });

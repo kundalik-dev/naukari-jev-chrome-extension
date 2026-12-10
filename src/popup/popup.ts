@@ -46,6 +46,10 @@ $<HTMLInputElement>('hideRed').addEventListener('change', (e) =>
 
 $('optionsBtn').addEventListener('click', () => chrome.runtime.openOptionsPage());
 
+$('calibrateBtn').addEventListener('click', () => {
+  void chrome.tabs.create({ url: chrome.runtime.getURL('calibrate/index.html') });
+});
+
 $('resetBtn').addEventListener('click', async () => {
   await chrome.runtime.sendMessage({ type: 'RESET_CACHE' });
   await refresh();

@@ -41,3 +41,9 @@ button {
 }
 button:hover { background: #f1f5f9; }
 .note { margin: 10px 0 0; font-size: 11px; color: #94a3b8; }
+
+button.wide {
+  width: 100%; margin-bottom: 8px; padding: 9px;
+  background: #1d4ed8; border-color: #1d4ed8; color: #fff;
+}
+button.wide:hover { background: #1e40af; }

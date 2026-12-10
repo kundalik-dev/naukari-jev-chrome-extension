@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.ts",
     "check": "npm run typecheck && npm test",
-    "verify:build": "esbuild src/dev/verify-selectors.ts --bundle --format=iife --target=chrome120 --outfile=dist-dev/verify-selectors.js"
+    "verify:build": "esbuild src/dev/verify-selectors.ts --bundle --format=iife --target=chrome120 --outfile=dist-dev/verify-selectors.js",
+    "preview:calibrate": "node scripts/preview-calibrate.mjs"
   },
   "devDependencies": {
     "@types/chrome": "^0.0.287",

@@ -207,7 +207,13 @@ export type Msg =
   | { type: 'PARSE_PROFILE'; markdown: string }
   | { type: 'GET_SETTINGS' }
   | { type: 'GET_STATS' }
-  | { type: 'RESET_CACHE' };
+  | { type: 'RESET_CACHE' }
+  | { type: 'GET_CORPUS' }
+  | { type: 'SET_LABEL'; jobId: string; label: 'green' | 'orange' | 'red' | null }
+  | { type: 'RUN_FIT' }
+  | { type: 'APPLY_THRESHOLDS'; thresholds: Thresholds }
+  | { type: 'CLEAR_LABELS' }
+  | { type: 'CLEAR_CORPUS' };
 
 export type MsgResult<T extends Msg['type']> =
   T extends 'SCORE' ? Verdict :
