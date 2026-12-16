@@ -3,6 +3,10 @@ import {
   type Settings, type Stats, type Verdict,
 } from '../shared/types.ts';
 import type { Label } from '../shared/calibrate.ts';
+import {
+  companyKey, inferCompanyType, mergeList,
+  type CompanyRecord, type CompanyType, type JobRecord,
+} from '../shared/db.ts';
 
 // ---------------------------------------------------------------------------
 // Persistence. Two stores, on purpose:
@@ -11,7 +15,7 @@ import type { Label } from '../shared/calibrate.ts';
 // ---------------------------------------------------------------------------
 
 const DB_NAME = 'naukri-jev';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const VERDICTS = 'verdicts';
 const ANALYSES = 'analyses';
 /** Every card the extension has seen, so calibration has a corpus to label. */
@@ -19,6 +23,10 @@ const CARDS = 'cards';
 /** Raw Jev answers kept for calibration, so re-fitting never re-pays. */
 const ANSWERS = 'answers';
 const LABELS = 'labels';
+/** The user's own saved-job database: one row per job they had scored. */
+const JOBS = 'jobs';
+/** One row per company, keyed by the normalised name so it stays unique. */
+const COMPANIES = 'companies';
 
 /** Verdicts older than this are re-scored: listings get edited and filled. */
 export const TTL_MS = 14 * 24 * 60 * 60 * 1000;
@@ -44,6 +52,14 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(LABELS)) {
         db.createObjectStore(LABELS, { keyPath: 'jobId' });
+      }
+      if (!db.objectStoreNames.contains(JOBS)) {
+        const s = db.createObjectStore(JOBS, { keyPath: 'jobId' });
+        s.createIndex('scoredAt', 'scoredAt');
+        s.createIndex('companyKey', 'companyKey');
+      }
+      if (!db.objectStoreNames.contains(COMPANIES)) {
+        db.createObjectStore(COMPANIES, { keyPath: 'key' }).createIndex('name', 'name');
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -184,6 +200,193 @@ export async function putAnswers(
 
 export async function clearCorpus(): Promise<void> {
   for (const store of [CARDS, ANSWERS, LABELS]) {
+    await tx(store, 'readwrite', (s) => s.clear()).catch(() => {});
+  }
+}
+
+// --- saved jobs -----------------------------------------------------------
+//
+// This is the user's own record, not a cache: clearing cached verdicts, or
+// re-fitting thresholds, must leave it alone. Only an explicit "clear" here,
+// or deleting a row on the Saved jobs page, removes anything.
+
+export const getJobs = () => all<JobRecord>(JOBS);
+
+export const getJob = (jobId: string) =>
+  tx<JobRecord | undefined>(JOBS, 'readonly', (s) => s.get(jobId)).catch(() => undefined);
+
+/**
+ * Write a scored job.
+ *
+ * Re-scoring a job the user has already seen must not wipe what they added to
+ * it, so notes, stars and any contacts already on the row are carried over,
+ * and the deep analysis survives a plain re-score that has none of its own.
+ */
+export async function putJob(rec: JobRecord): Promise<void> {
+  try {
+    const prev = await getJob(rec.jobId);
+    const merged: JobRecord = prev
+      ? {
+          ...rec,
+          notes: prev.notes || rec.notes,
+          starred: prev.starred || rec.starred,
+          analysis: rec.analysis ?? prev.analysis,
+          hrEmails: mergeList(prev.hrEmails, rec.hrEmails),
+          phones: mergeList(prev.phones, rec.phones),
+          savedAt: prev.savedAt,
+        }
+      : rec;
+    await tx(JOBS, 'readwrite', (s) => s.put(merged));
+  } catch { /* capture is best-effort: it must never break scoring */ }
+}
+
+/** Patch the fields the Saved jobs page lets the user edit. */
+export async function patchJob(jobId: string, patch: Partial<JobRecord>): Promise<JobRecord | null> {
+  const prev = await getJob(jobId);
+  if (!prev) return null;
+  const next = { ...prev, ...patch, jobId: prev.jobId };
+  await tx(JOBS, 'readwrite', (s) => s.put(next)).catch(() => {});
+  return next;
+}
+
+export async function deleteJob(jobId: string): Promise<void> {
+  await tx(JOBS, 'readwrite', (s) => s.delete(jobId)).catch(() => {});
+}
+
+// --- companies ------------------------------------------------------------
+
+export const getCompanies = () => all<CompanyRecord>(COMPANIES);
+
+export const getCompany = (key: string) =>
+  tx<CompanyRecord | undefined>(COMPANIES, 'readonly', (s) => s.get(key)).catch(() => undefined);
+
+/**
+ * Add or update the company behind a job we just captured.
+ *
+ * `jobCount` is not incremented here: it is recomputed from the jobs store by
+ * `refreshCompanyCounts`, so deleting a job cannot leave a count that drifts.
+ * A type the user set by hand is never overwritten by inference.
+ */
+export async function captureCompany(input: {
+  name: string;
+  postedBy?: string | null;
+  text?: string;
+  emails?: string[];
+  phones?: string[];
+}): Promise<void> {
+  const name = input.name.trim();
+  if (!name) return;
+  const key = companyKey(name);
+  if (!key) return;
+
+  try {
+    const prev = await getCompany(key);
+    const now = Date.now();
+    const guess = inferCompanyType({ company: name, postedBy: input.postedBy, text: input.text });
+
+    // A type the user set, or one the model was paid to settle, is final. Also
+    // keep an existing answer rather than letting a vaguer later posting
+    // downgrade it to 'unknown'.
+    const keepType = Boolean(prev) &&
+      (prev!.typeSource === 'user' || prev!.typeSource === 'model' || guess.type === 'unknown');
+    const type: CompanyType = keepType ? prev!.type : guess.type;
+
+    const next: CompanyRecord = {
+      key,
+      name: prev?.name ?? name,
+      type,
+      typeSource: prev?.typeSource ?? 'auto',
+      typeReason: keepType ? prev!.typeReason : guess.reason,
+      typeStrong: keepType ? (prev!.typeStrong ?? false) : guess.strong,
+      typeConfidence: keepType ? (prev!.typeConfidence ?? null) : null,
+      hrEmails: mergeList(prev?.hrEmails ?? [], input.emails ?? []),
+      phones: mergeList(prev?.phones ?? [], input.phones ?? []),
+      postedBy: mergeList(prev?.postedBy ?? [], input.postedBy ? [input.postedBy] : []),
+      notes: prev?.notes ?? '',
+      jobCount: prev?.jobCount ?? 0,
+      firstSeenAt: prev?.firstSeenAt ?? now,
+      updatedAt: now,
+    };
+    await tx(COMPANIES, 'readwrite', (s) => s.put(next));
+  } catch { /* best-effort */ }
+}
+
+/** Save a company the user added or edited on the page. Their type wins. */
+export async function upsertCompany(
+  patch: Partial<CompanyRecord> & { name: string },
+): Promise<CompanyRecord> {
+  const key = patch.key || companyKey(patch.name);
+  const prev = await getCompany(key);
+  const now = Date.now();
+  const next: CompanyRecord = {
+    key,
+    name: patch.name.trim() || prev?.name || key,
+    type: patch.type ?? prev?.type ?? 'unknown',
+    typeSource: 'user',
+    typeReason: '',
+    // A human answer is as decisive as it gets, so nothing re-opens it.
+    typeStrong: true,
+    typeConfidence: null,
+    hrEmails: patch.hrEmails ?? prev?.hrEmails ?? [],
+    phones: patch.phones ?? prev?.phones ?? [],
+    postedBy: patch.postedBy ?? prev?.postedBy ?? [],
+    notes: patch.notes ?? prev?.notes ?? '',
+    jobCount: prev?.jobCount ?? 0,
+    firstSeenAt: prev?.firstSeenAt ?? now,
+    updatedAt: now,
+  };
+  await tx(COMPANIES, 'readwrite', (s) => s.put(next));
+  return next;
+}
+
+/** Record the model's verdict on a company's type. */
+export async function setCompanyType(
+  key: string,
+  v: { type: CompanyType; reason: string; confidence: number | null },
+): Promise<void> {
+  const prev = await getCompany(key);
+  if (!prev) return;
+  // Raced with a user edit while the batch was in flight: theirs wins.
+  if (prev.typeSource === 'user') return;
+  await tx(COMPANIES, 'readwrite', (s) => s.put({
+    ...prev,
+    type: v.type,
+    typeSource: 'model' as const,
+    typeReason: v.reason,
+    // The model has spoken; the rules must not re-open it on the next card.
+    typeStrong: true,
+    typeConfidence: v.confidence,
+    updatedAt: Date.now(),
+  })).catch(() => {});
+}
+
+export async function deleteCompany(key: string): Promise<void> {
+  await tx(COMPANIES, 'readwrite', (s) => s.delete(key)).catch(() => {});
+}
+
+/** Recompute every company's job count from the jobs store. */
+export async function refreshCompanyCounts(): Promise<CompanyRecord[]> {
+  const [jobs, companies] = await Promise.all([getJobs(), getCompanies()]);
+  const counts = new Map<string, number>();
+  for (const j of jobs) counts.set(j.companyKey, (counts.get(j.companyKey) ?? 0) + 1);
+
+  const out: CompanyRecord[] = [];
+  for (const c of companies) {
+    const n = counts.get(c.key) ?? 0;
+    if (n !== c.jobCount) {
+      const next = { ...c, jobCount: n };
+      await tx(COMPANIES, 'readwrite', (s) => s.put(next)).catch(() => {});
+      out.push(next);
+    } else {
+      out.push(c);
+    }
+  }
+  return out;
+}
+
+export async function clearDb(what: 'jobs' | 'companies' | 'all'): Promise<void> {
+  const stores = what === 'all' ? [JOBS, COMPANIES] : what === 'jobs' ? [JOBS] : [COMPANIES];
+  for (const store of stores) {
     await tx(store, 'readwrite', (s) => s.clear()).catch(() => {});
   }
 }

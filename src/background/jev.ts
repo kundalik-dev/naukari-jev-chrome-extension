@@ -100,6 +100,54 @@ export class JevError extends Error {
 /** Status codes worth a retry. 502s are explicitly not billed by OpenRouter. */
 const RETRYABLE = new Set([429, 500, 502, 503, 524, 529]);
 
+// ---------------------------------------------------------------------------
+// Company typing.
+//
+// Jev rather than a chat model, on purpose. This is a closed four-way
+// classification over a small state, which is exactly what a decision model
+// is for: it returns a probability distribution and a confidence instead of
+// prose, so there is no JSON to parse, nothing to mis-align across a batch,
+// and almost no output tokens to pay for. The confidence is the point — a
+// company it cannot read stays 'unknown' instead of being guessed at.
+// ---------------------------------------------------------------------------
+
+export function buildCompanyRequest(evidence: unknown, model: string): JevRequest {
+  return {
+    model,
+    state: {
+      company: evidence,
+      note:
+        'This is everything one job-seeker has seen this company post on Naukri. ' +
+        'Judge the company, not any single posting. Indian IT market.',
+    },
+    questions: {
+      company_type: {
+        type: 'choice',
+        instructions:
+          'What kind of employer is this company, judged across all of its postings? ' +
+          'Weigh how the work is described: whose product the work is on, whether staff ' +
+          'are placed at clients, and whether the engagement is permanent.',
+        criteria: {
+          product:
+            'Builds and sells its own product or platform. Hires engineers to work on that ' +
+            'product, in its own teams, on its own payroll, permanently.',
+          service:
+            'An IT services, consultancy, outsourcing or staffing firm. Its engineers work on ' +
+            "client projects, often at client sites or on a client's requirement, and move " +
+            'between clients. Includes recruitment agencies listing on an employer\'s behalf.',
+          c2h:
+            'Hires on a fixed-term contract, or through a third party\'s payroll, with permanent ' +
+            'conversion only a possibility. Contract-to-hire, contractual and temporary staffing ' +
+            'postings all belong here, whoever the end client is.',
+          unknown:
+            'The postings do not say enough to tell these apart. Choose this rather than ' +
+            'guessing: a wrong label here is worse than no label.',
+        },
+      },
+    },
+  };
+}
+
 export async function callJev(
   req: JevRequest,
   apiKey: string,

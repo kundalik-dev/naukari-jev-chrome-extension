@@ -1,15 +1,21 @@
 import type { DeepAnalysis, JobCard, JobDetail, Msg, Verdict } from '../shared/types.ts';
-import { buildRequest, callJev, JevError } from './jev.ts';
+import { buildCompanyRequest, buildRequest, callJev, JevError } from './jev.ts';
 import { analyseDeep, parseProfile } from './chat.ts';
 import { Queue, delay, withRetry } from './queue.ts';
 import { errorVerdict, toVerdict } from '../shared/verdict.ts';
 import { heuristicScore } from '../shared/heuristic.ts';
 import { decideColour } from '../shared/verdict.ts';
 import {
-  bumpStats, clearCache, clearCorpus, clearLabels, getAnswers, getCachedAnalysis,
-  getCachedVerdict, getCards, getLabels, getSettings, getStats, hashProfile,
-  putAnalysis, putAnswers, putVerdict, rememberCard, resetStats, saveSettings, setLabel,
+  bumpStats, captureCompany, clearCache, clearCorpus, clearDb, clearLabels, deleteCompany,
+  deleteJob, getAnswers, getCachedAnalysis, getCachedVerdict, getCards, getCompanies, getJob,
+  getJobs, getLabels, getSettings, getStats, hashProfile, patchJob, putAnalysis, putAnswers,
+  putJob, putVerdict, refreshCompanyCounts, rememberCard, resetStats, saveSettings,
+  setCompanyType, setLabel, upsertCompany,
 } from './store.ts';
+import {
+  COMPANY_TYPE_LABEL, companyEvidence, detailText, extractContacts, isPendingAnalysis,
+  mergeList, toJobRecord, type CompanyType, type Contacts,
+} from '../shared/db.ts';
 import { fitThresholds, type Label, type LabelledCard } from '../shared/calibrate.ts';
 
 // ---------------------------------------------------------------------------
@@ -19,6 +25,75 @@ import { fitThresholds, type Label, type LabelledCard } from '../shared/calibrat
 // ---------------------------------------------------------------------------
 
 const queue = new Queue(4);
+
+// --- capture: the user's own job/company database -------------------------
+//
+// Capture runs only after a job has actually been scored, and only while the
+// setting is on. It is deliberately fire-and-forget: a failed write must never
+// turn into a failed score.
+
+/**
+ * jobId -> the scoredAt we last wrote. Scrolling a listing re-serves the same
+ * cached verdicts repeatedly, and rewriting an unchanged row each time is pure
+ * churn. Lives only as long as the worker, so a restart simply re-saves once.
+ */
+const captured = new Map<string, number>();
+
+async function capture(job: JobCard, verdict: Verdict, analysis?: DeepAnalysis | null) {
+  const s = await getSettings();
+  if (!s.captureEnabled) return;
+  // An analysis is new information, so it always writes.
+  if (!analysis && captured.get(job.jobId) === verdict.scoredAt) return;
+  captured.set(job.jobId, verdict.scoredAt);
+
+  // The card teaser is all the text Tier 1 has; a deep dive adds the full JD.
+  const text = [job.teaser ?? '', job.skillTags.join(' '), analysis?.raw ?? ''].join('\n');
+  const contacts: Contacts = s.captureContacts
+    ? extractContacts(text)
+    : { emails: [], phones: [] };
+
+  await putJob(toJobRecord(job, verdict, { contacts, analysis }));
+  await captureCompany({
+    name: job.company,
+    postedBy: job.postedBy,
+    text,
+    emails: contacts.emails,
+    phones: contacts.phones,
+  });
+}
+
+/**
+ * A deep dive is the one place the full JD is available, which is where a
+ * "mail your CV to…" line actually lives. Mine it and fold the result into
+ * both the job row and its company.
+ */
+async function captureDetail(job: JobCard, detail: JobDetail) {
+  const s = await getSettings();
+  if (!s.captureEnabled || !s.captureContacts) return;
+
+  const contacts = extractContacts(detailText(detail));
+  if (!contacts.emails.length && !contacts.phones.length) {
+    // Still worth re-typing the company: the full JD may say "contract to hire"
+    // where the card said nothing.
+    await captureCompany({ name: job.company, postedBy: job.postedBy, text: detail.description });
+    return;
+  }
+
+  const prev = await getJob(job.jobId);
+  if (prev) {
+    await patchJob(job.jobId, {
+      hrEmails: mergeList(prev.hrEmails, contacts.emails),
+      phones: mergeList(prev.phones, contacts.phones),
+    });
+  }
+  await captureCompany({
+    name: job.company,
+    postedBy: job.postedBy,
+    text: detail.description,
+    emails: contacts.emails,
+    phones: contacts.phones,
+  });
+}
 
 // --- Tier 1: score one card ----------------------------------------------
 
@@ -51,6 +126,7 @@ async function score(job: JobCard): Promise<Verdict> {
       scoredAt: Date.now(), profileVersion: `offline:${s.profileVersion}`, costUsd: 0,
     };
     void bumpStats({ scored: 1, colour });
+    void capture(job, v);
     return v;
   }
 
@@ -59,6 +135,9 @@ async function score(job: JobCard): Promise<Verdict> {
   const cached = await getCachedVerdict(job.jobId, s.profileVersion);
   if (cached) {
     void bumpStats({ cacheHits: 1 });
+    // Capture on a cache hit too, so turning capture on later still fills the
+    // database from cards you are re-seeing rather than only brand-new ones.
+    void capture(job, cached);
     return cached;
   }
 
@@ -79,6 +158,7 @@ async function score(job: JobCard): Promise<Verdict> {
     // scoring a card we have already scored.
     void putAnswers(job.jobId, s.jevModel, s.profileVersion, res.answers);
     void bumpStats({ scored: 1, cost: res.usage?.cost ?? 0, colour: verdict.colour });
+    void capture(job, verdict);
     return verdict;
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') {
@@ -152,6 +232,19 @@ async function deep(job: JobCard): Promise<DeepAnalysis> {
 
   void putAnalysis(analysis);
   void bumpStats({ cost: analysis.costUsd ?? 0 });
+
+  // Fold the full-JD read into the saved row: the analysis itself, and the
+  // contacts only the full description carries.
+  void (async () => {
+    const existing = await getJob(job.jobId);
+    if (existing) await patchJob(job.jobId, { analysis });
+    else {
+      const v = await getCachedVerdict(job.jobId, s.profileVersion);
+      if (v) await capture(job, v, analysis);
+    }
+    await captureDetail(job, detail);
+  })();
+
   return analysis;
 }
 
@@ -253,6 +346,118 @@ async function runFit(onProgress?: (done: number, total: number) => void) {
   };
 }
 
+// --- the saved-jobs page's data -------------------------------------------
+
+async function getDb() {
+  const [jobs, companies, s, stats] = await Promise.all([
+    getJobs(), refreshCompanyCounts(), getSettings(), getStats(),
+  ]);
+  jobs.sort((a, b) => b.scoredAt - a.scoredAt);
+  companies.sort((a, b) => b.jobCount - a.jobCount || a.name.localeCompare(b.name));
+  return {
+    jobs, companies,
+    captureEnabled: s.captureEnabled,
+    captureContacts: s.captureContacts,
+    hasKey: Boolean(s.apiKey),
+    // Jev calls are near-uniform in size, so the running average is a fair
+    // estimate of what the next batch will cost.
+    avgCallUsd: stats.scored > 0 ? stats.totalCostUsd / stats.scored : 0,
+  };
+}
+
+/**
+ * Re-run company typing over every saved job. Useful after the rules change,
+ * or to fill in companies captured while a job's text was thin. Types the user
+ * set by hand are left alone.
+ */
+async function rescanCompanies() {
+  const jobs = await getJobs();
+  // Oldest first, so the freshest wording is the last to speak.
+  for (const j of jobs.sort((a, b) => a.scoredAt - b.scoredAt)) {
+    await captureCompany({
+      name: j.company,
+      postedBy: j.postedBy,
+      text: [j.teaser ?? '', j.analysis?.raw ?? ''].join('\n'),
+      emails: j.hrEmails,
+      phones: j.phones,
+    });
+  }
+  const companies = await refreshCompanyCounts();
+  return {
+    scanned: jobs.length,
+    unknown: companies.filter((c) => c.type === 'unknown').length,
+    companies: companies.length,
+  };
+}
+
+// --- company typing by model ----------------------------------------------
+
+/** Below this, Jev's pick is not worth recording: the row stays as it was. */
+const COMPANY_MIN_CONFIDENCE = 0.4;
+
+/**
+ * Ask Jev to settle the type of every company the rules could not.
+ *
+ * Only pending rows are sent — see isPendingAnalysis. A company with nothing
+ * saved against it has no evidence to send, so it is skipped rather than
+ * paid for. Each call goes through the same queue and backoff as scoring.
+ */
+async function analyseCompanies(onProgress?: (done: number, total: number) => void) {
+  const s = await getSettings();
+  if (!s.apiKey) throw new Error('Typing companies needs an OpenRouter API key.');
+
+  const [companies, jobs] = await Promise.all([getCompanies(), getJobs()]);
+  const jobsFor = new Set(jobs.map((j) => j.companyKey));
+  const pending = companies.filter((c) => isPendingAnalysis(c) && jobsFor.has(c.key));
+  const noEvidence = companies.filter((c) => isPendingAnalysis(c) && !jobsFor.has(c.key)).length;
+
+  if (!pending.length) {
+    return { analysed: 0, settled: 0, unsure: 0, failed: 0, noEvidence, spent: 0 };
+  }
+
+  let done = 0, settled = 0, unsure = 0, failed = 0, spent = 0;
+
+  await Promise.all(
+    pending.map((c) =>
+      queue
+        .push(`company:${c.key}`, (signal) =>
+          withRetry((sig) => callJev(buildCompanyRequest(companyEvidence(c, jobs), s.jevModel), s.apiKey, sig), {
+            signal, attempts: 4, baseMs: 800,
+            retryable: (e) => e instanceof JevError && e.retryable,
+          }))
+        .then(async (res) => {
+          spent += res.usage?.cost ?? 0;
+          const a = res.answers['company_type'];
+          if (!a || a.type !== 'choice') { failed++; return; }
+
+          const confidence = a.confidence ?? null;
+          // An unreadable company stays unknown rather than being guessed at.
+          if (a.choice === 'unknown' || (confidence !== null && confidence < COMPANY_MIN_CONFIDENCE)) {
+            unsure++;
+            return;
+          }
+          const type = a.choice as CompanyType;
+          // The row prefixes this with "Jev ·", so the text itself does not.
+          const pct = confidence === null ? '' : `, ${Math.round(confidence * 100)}% confident`;
+          // Counted from the jobs we actually sent, not the stored jobCount,
+          // which refreshCompanyCounts may not have caught up with.
+          const n = jobs.filter((j) => j.companyKey === c.key).length || 1;
+          await setCompanyType(c.key, {
+            type,
+            reason: `${COMPANY_TYPE_LABEL[type].toLowerCase()} from ${n} saved ${n === 1 ? 'posting' : 'postings'}${pct}`,
+            confidence,
+          });
+          settled++;
+        })
+        .catch(() => { failed++; })
+        .finally(() => onProgress?.(++done, pending.length)),
+    ),
+  );
+
+  void bumpStats({ cost: spent });
+  return { analysed: pending.length, settled, unsure, failed, noEvidence, spent };
+}
+
 // --- message routing ------------------------------------------------------
 
 type Reply = (v: unknown) => void;
@@ -331,6 +536,56 @@ chrome.runtime.onMessage.addListener((msg: Msg, _sender, reply: Reply) => {
 
     case 'CLEAR_CORPUS':
       clearCorpus().then(() => reply({ ok: true }));
+      return true;
+
+    // --- saved jobs / companies ---
+
+    case 'GET_DB':
+      getDb().then(reply);
+      return true;
+
+    case 'UPDATE_JOB':
+      patchJob(msg.jobId, msg.patch).then(
+        (job) => reply({ ok: Boolean(job), job }),
+        (e) => reply({ ok: false, error: String(e) }),
+      );
+      return true;
+
+    case 'DELETE_JOB':
+      deleteJob(msg.jobId)
+        .then(() => refreshCompanyCounts())
+        .then(() => reply({ ok: true }));
+      return true;
+
+    case 'UPSERT_COMPANY':
+      upsertCompany(msg.company).then(
+        (company) => reply({ ok: true, company }),
+        (e) => reply({ ok: false, error: e instanceof Error ? e.message : String(e) }),
+      );
+      return true;
+
+    case 'DELETE_COMPANY':
+      deleteCompany(msg.key).then(() => reply({ ok: true }));
+      return true;
+
+    case 'CLEAR_DB':
+      clearDb(msg.what).then(() => reply({ ok: true }));
+      return true;
+
+    case 'ANALYSE_COMPANIES':
+      analyseCompanies((done, total) => {
+        void chrome.runtime.sendMessage({ type: 'COMPANY_PROGRESS', done, total }).catch(() => {});
+      }).then(
+        (r) => reply({ ok: true, ...r }),
+        (e) => reply({ ok: false, error: e instanceof Error ? e.message : String(e) }),
+      );
+      return true;
+
+    case 'RESCAN_COMPANIES':
+      rescanCompanies().then(
+        (r) => reply({ ok: true, ...r }),
+        (e) => reply({ ok: false, error: e instanceof Error ? e.message : String(e) }),
+      );
       return true;
 
     default:

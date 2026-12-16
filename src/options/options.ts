@@ -22,6 +22,8 @@ const els = {
   fadeRed: $<HTMLInputElement>('fadeRed'),
   hideRed: $<HTMLInputElement>('hideRed'),
   offlineMode: $<HTMLInputElement>('offlineMode'),
+  captureEnabled: $<HTMLInputElement>('captureEnabled'),
+  captureContacts: $<HTMLInputElement>('captureContacts'),
   saveBtn: $<HTMLButtonElement>('saveBtn'),
   clearBtn: $<HTMLButtonElement>('clearBtn'),
   saveMsg: $<HTMLSpanElement>('saveMsg'),
@@ -79,6 +81,9 @@ function render(s: Settings): void {
   els.fadeRed.checked = s.fadeRed;
   els.hideRed.checked = s.hideRed;
   els.offlineMode.checked = s.offlineMode;
+  els.captureEnabled.checked = s.captureEnabled;
+  els.captureContacts.checked = s.captureContacts;
+  syncCaptureUi();
 
   for (const [input, out, key] of sliders) {
     const i = $<HTMLInputElement>(input);
@@ -94,6 +99,11 @@ function showProfile(p: Profile, version: string): void {
   els.profileJson.textContent = JSON.stringify(p, null, 2);
   els.profileVer.textContent = version ? `· ${version}` : '';
   els.jsonBox.hidden = false;
+}
+
+/** Contact capture is a sub-setting: with capture off there is nothing to add to. */
+function syncCaptureUi(): void {
+  els.captureContacts.disabled = !els.captureEnabled.checked;
 }
 
 const getSettings = (): Promise<Settings> =>
@@ -117,6 +127,8 @@ async function collect(): Promise<Partial<Settings>> {
     fadeRed: els.fadeRed.checked,
     hideRed: els.hideRed.checked,
     offlineMode: els.offlineMode.checked,
+    captureEnabled: els.captureEnabled.checked,
+    captureContacts: els.captureContacts.checked && els.captureEnabled.checked,
     thresholds,
   };
 }
@@ -136,7 +148,18 @@ for (const [input, out] of sliders) {
   });
 }
 
+// The manage page frames this one with ?embed=1; in that case it supplies the
+// heading and the link back to saved jobs itself.
+if (new URLSearchParams(location.search).get('embed') === '1') {
+  document.body.classList.add('embed');
+}
+
 els.profileMd.addEventListener('input', updateTokenCount);
+els.captureEnabled.addEventListener('change', syncCaptureUi);
+
+$<HTMLButtonElement>('manageBtn').addEventListener('click', () => {
+  void chrome.tabs.create({ url: chrome.runtime.getURL('manage/index.html') });
+});
 
 els.templateBtn.addEventListener('click', () => {
   if (els.profileMd.value.trim() && !confirm('Replace what is in the profile box?')) return;

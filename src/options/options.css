@@ -86,3 +86,9 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
   background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px;
 }
 .calib button { flex: none; }
+
+/* Shown inside the manage page's Settings tab: the host page already carries a
+   heading and a way back to saved jobs, so drop both and the outer padding. */
+body.embed { padding: 20px 22px 32px; background: var(--card); }
+body.embed > main > header,
+body.embed #manageCard { display: none; }

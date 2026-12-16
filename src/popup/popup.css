@@ -47,3 +47,5 @@ button.wide {
   background: #1d4ed8; border-color: #1d4ed8; color: #fff;
 }
 button.wide:hover { background: #1e40af; }
+button.wide.ghost { background: #fff; border-color: #cbd5e1; color: #334155; }
+button.wide.ghost:hover { background: #f1f5f9; }

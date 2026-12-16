@@ -118,6 +118,69 @@ Serves the real page at http://127.0.0.1:8788 with the `chrome.*` APIs stubbed a
 109 real captured cards behind them, so you can iterate on it without reloading the extension.
 It uses the genuine fitter and the genuine card renderer — only the transport is faked.
 
+## Saved jobs & companies
+
+Every job it scores can be kept, so the browsing itself leaves you a record instead of a blur.
+Open it from the popup (**Saved jobs & companies**) or Settings § 5.
+
+**Jobs.** One row per scored job: the score and the colour, the reasoning behind it, the card's
+own facts, and the deep analysis if you ran one. Filter by colour, by company type, by starred,
+or search across titles, skills, notes and contacts. Each row takes your own notes and a star,
+and neither is ever overwritten by a re-score.
+
+**Companies.** One row per company, unique by name — `Infosys`, `Infosys Ltd` and
+`INFOSYS PRIVATE LIMITED` are one row, not three. Each carries:
+
+| Field | Where it comes from |
+| --- | --- |
+| Type | Guessed from the posting's wording: **product**, **service / consultancy**, **C2H**, or **unknown** |
+| HR email | Mined from the posting's own text |
+| Phone | Same, normalised so `+91-98765-43210` and `98765 43210` are one entry |
+| Notes, job count | Yours, and counted from the saved jobs |
+
+The type is a **guess, and it says why** ("known IT-services firm", "listed by X, not the
+employer"). Change it on the row and your call is pinned — nothing overwrites it again.
+`unknown` is deliberately not a synonym for product: guessing product is the expensive mistake of
+the three.
+
+### Settling the type
+
+Three ways, cheapest first — and a company only ever moves up this list, never back down:
+
+1. **Keyword rules**, free and instant, run on every capture. Some fire decisively (a named
+   services firm, a staffing listing, explicit contract wording); the rest are loose keyword
+   counts, and the page marks those as unsettled. **Re-type from jobs** re-runs this pass over
+   everything saved, which costs nothing — do it before paying for anything.
+2. **Analyse N** sends what the rules could not call to **Jev**, one company at a time. It gets
+   that company's whole history — every posting, title, skill set and any full-description read
+   already paid for — which is strictly more than any single card showed. Jev returns the type
+   *and how sure it is*: below 40%, or if it picks `unknown` itself, the row is left alone rather
+   than guessed at. The button shows the count and an estimate from what calls have actually cost
+   you, and the result line says what it spent.
+3. **You.** Editing a row pins it, and the analyse pass skips it from then on.
+
+Only unsettled companies are ever sent, so clicking **Analyse** twice costs nothing the second
+time — there is nothing left to ask about. Rows Jev decided are marked `Jev ·` with its
+confidence.
+
+**Why Jev and not a chat model.** This is a closed four-way classification over a small state,
+which is what a decision model is built for: it returns a probability distribution and a
+confidence instead of prose, so there is almost no output to pay for, no JSON to parse, and no
+risk of a batched answer landing on the wrong company. The confidence is the real reason — it is
+what lets an unreadable company stay `unknown` instead of being guessed at.
+
+Capture is a setting, not a given:
+
+- **Capture scored jobs and companies** — off means nothing new is written. What is already saved
+  stays, and stays editable. Toggle it in Settings § 5 or from the page header.
+- **Also capture HR email and phone** — the part that collects personal contact details, so it can
+  be declined on its own.
+
+Contacts are only ever read out of what the posting itself publishes, and nothing is looked up
+anywhere else. A card carries ~150 characters, so in practice most contacts appear only after a
+deep dive, which reads the full description. Everything stays in this browser profile; **Export
+JSON** is the only way any of it leaves.
+
 ## Commands
 
 ```bash
@@ -153,6 +216,8 @@ build hash (`styles_JDC__dang-inner-html__h0K4t`) — match the stable middle se
 
 ## Security
 
+- The saved jobs and companies live in this browser profile's IndexedDB and are sent nowhere.
+  Capture is off-switchable, and contact capture separately so, in Settings § 5.
 - The API key is read **only** in the service worker. Content scripts share an execution origin
   with naukri.com's own page scripts, so they never hold it.
 - It is stored in `chrome.storage.local`: readable by anyone with access to this Chrome profile
@@ -185,13 +250,15 @@ src/
 │  ├─ jev.ts          Decisions API client + question construction
 │  ├─ chat.ts         profile parsing + deep analysis
 │  ├─ queue.ts        LIFO queue, concurrency cap, backoff
-│  └─ store.ts        IndexedDB: cache, settings, stats, cards, labels
+│  └─ store.ts        IndexedDB: cache, settings, stats, cards, labels, saved jobs
 ├─ shared/
 │  ├─ types.ts
 │  ├─ calibrate.ts    the fitter. Shared by the page, the CLI and the tests
 │  ├─ heuristic.ts    free local scorer, used by offline mode and as a baseline
+│  ├─ db.ts          ★ company identity, contact mining, company typing. Pure
 │  └─ verdict.ts    ★ score -> colour. Pure, and heavily tested
 ├─ calibrate/         label, fit, apply — the in-extension calibration page
+├─ manage/            saved jobs & companies: view, edit, delete
 ├─ options/           settings UI
 ├─ popup/             stats, pause, legend
 └─ dev/

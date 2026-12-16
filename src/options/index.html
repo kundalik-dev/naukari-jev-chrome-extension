@@ -100,6 +100,26 @@
       and as a baseline to check whether Jev is worth its cost on your own labels.</p>
   </section>
 
+  <section>
+    <h2>5 · Saved jobs &amp; companies</h2>
+    <p class="hint">Keeps a local record of every job it scores, with the score and the reasoning,
+      plus one row per company — its type, and any HR contact the posting itself printed. It never
+      leaves this browser profile and is never sent anywhere.</p>
+    <label class="check"><input id="captureEnabled" type="checkbox"> Capture scored jobs and companies</label>
+    <label class="check"><input id="captureContacts" type="checkbox"> Also capture HR email and phone from the posting text</label>
+    <p class="hint small">Contacts are only ever read out of what the posting itself publishes —
+      nothing is looked up elsewhere. A card carries ~150 characters, so most contacts turn up only
+      after a deep dive, which reads the full description.</p>
+    <div class="calib" id="manageCard">
+      <div>
+        <strong>Your saved jobs.</strong>
+        <p class="hint small" style="margin:2px 0 0">View, edit and delete what has been captured —
+          scores, analyses, company types and contacts.</p>
+      </div>
+      <button id="manageBtn" class="primary" type="button">Open&nbsp;&rarr;</button>
+    </div>
+  </section>
+
   <footer>
     <button id="saveBtn" class="primary" type="button">Save settings</button>
     <button id="clearBtn" class="danger" type="button">Clear cached verdicts</button>

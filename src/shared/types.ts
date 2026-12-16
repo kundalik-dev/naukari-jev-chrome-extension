@@ -4,6 +4,8 @@
 // and replaying them is both off-limits and brittle. See PLAN.md §1.2.
 // ---------------------------------------------------------------------------
 
+import type { CompanyRecord, JobRecord } from './db.ts';
+
 export type Range = { min: number | null; max: number | null };
 
 /** Tier 1 payload: everything readable from a search-result card. */
@@ -177,6 +179,18 @@ export interface Settings {
    * to check whether Jev actually earns its cost on your own labels.
    */
   offlineMode: boolean;
+  /**
+   * Save every scored job, and the companies behind them, to the local
+   * database that the Saved jobs page reads. Off means nothing is written:
+   * scoring still works, the page simply stays empty.
+   */
+  captureEnabled: boolean;
+  /**
+   * Mine HR email addresses and phone numbers out of the posting's own text.
+   * Separate from captureEnabled because it is the part that collects personal
+   * contact details, so it is worth being able to decline on its own.
+   */
+  captureContacts: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -191,6 +205,8 @@ export const DEFAULT_SETTINGS: Settings = {
   fadeRed: true,
   hideRed: false,
   offlineMode: false,
+  captureEnabled: true,
+  captureContacts: true,
 };
 
 // ---------------------------------------------------------------------------
@@ -213,7 +229,16 @@ export type Msg =
   | { type: 'RUN_FIT' }
   | { type: 'APPLY_THRESHOLDS'; thresholds: Thresholds }
   | { type: 'CLEAR_LABELS' }
-  | { type: 'CLEAR_CORPUS' };
+  | { type: 'CLEAR_CORPUS' }
+  // --- saved jobs / companies database ---
+  | { type: 'GET_DB' }
+  | { type: 'UPDATE_JOB'; jobId: string; patch: Partial<Pick<JobRecord, 'notes' | 'starred' | 'hrEmails' | 'phones'>> }
+  | { type: 'DELETE_JOB'; jobId: string }
+  | { type: 'UPSERT_COMPANY'; company: Partial<CompanyRecord> & { name: string } }
+  | { type: 'DELETE_COMPANY'; key: string }
+  | { type: 'CLEAR_DB'; what: 'jobs' | 'companies' | 'all' }
+  | { type: 'RESCAN_COMPANIES' }
+  | { type: 'ANALYSE_COMPANIES' };
 
 export type MsgResult<T extends Msg['type']> =
   T extends 'SCORE' ? Verdict :
@@ -221,7 +246,20 @@ export type MsgResult<T extends Msg['type']> =
   T extends 'PARSE_PROFILE' ? { profile: Profile; version: string } :
   T extends 'GET_SETTINGS' ? Settings :
   T extends 'GET_STATS' ? Stats :
+  T extends 'GET_DB' ? DbSnapshot :
   void;
+
+/** Everything the Saved jobs page needs, in one round trip. */
+export interface DbSnapshot {
+  jobs: JobRecord[];
+  companies: CompanyRecord[];
+  captureEnabled: boolean;
+  captureContacts: boolean;
+  /** Whether an OpenRouter key is set — model typing needs one. */
+  hasKey: boolean;
+  /** Average cost of a Jev call so far, for the pre-flight estimate. */
+  avgCallUsd: number;
+}
 
 export interface Stats {
   scored: number;

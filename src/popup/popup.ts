@@ -46,6 +46,10 @@ $<HTMLInputElement>('hideRed').addEventListener('change', (e) =>
 
 $('optionsBtn').addEventListener('click', () => chrome.runtime.openOptionsPage());
 
+$('manageBtn').addEventListener('click', () => {
+  void chrome.tabs.create({ url: chrome.runtime.getURL('manage/index.html') });
+});
+
 $('calibrateBtn').addEventListener('click', () => {
   void chrome.tabs.create({ url: chrome.runtime.getURL('calibrate/index.html') });
 });
