@@ -2,19 +2,23 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Calibrate — Naukri Job Fit</title>
+  <meta name="viewport" content="width=device-width">
+  <title>Calibrate · Naukri Job Fit</title>
+  <script src="../ui/theme.js"></script>
+  <link rel="stylesheet" href="../ui/ui.css">
   <link rel="stylesheet" href="calibrate.css">
 </head>
 <body>
-<main>
-  <header>
-    <div>
-      <h1>Calibrate</h1>
-      <p class="sub">Jev scores each job from 0 to 3. These cut-offs turn that into a colour.
-        Rather than keep the defaults, teach it where <em>your</em> lines are: triage some real
-        cards, and the fit works out the cut-offs that best reproduce your judgement.</p>
-    </div>
-  </header>
+<div class="app">
+<aside id="sidebar"></aside>
+<div>
+<header id="topbar"></header>
+<main class="narrow">
+  <div class="page-head"><div>
+    <h2>Calibrate</h2>
+    <p>Teach the colours where <em>your</em> lines are. Triage some real cards, and the fit works out
+      the cut-offs that best reproduce your judgement.</p>
+  </div></div>
 
   <nav class="steps">
     <button class="step" id="tabLabel" data-pane="label"><b>1</b> Label</button>
@@ -23,14 +27,14 @@
   </nav>
 
   <!-- 1. LABEL ---------------------------------------------------------- -->
-  <section id="paneLabel" class="pane">
-    <div class="bar"><i id="barfill"></i></div>
-    <p class="progline"><span id="prog"></span><button id="resetLabels" class="link">Clear labels</button></p>
+  <section id="paneLabel" class="card">
+    <div class="meter"><i id="barfill"></i></div>
+    <p class="progline"><span id="prog"></span><button id="resetLabels" class="link danger" type="button">Clear labels</button></p>
     <div id="stage"></div>
   </section>
 
   <!-- 2. FIT ------------------------------------------------------------ -->
-  <section id="paneFit" class="pane" hidden>
+  <section id="paneFit" class="card" hidden>
     <div id="fitIntro">
       <p class="lead">Scores your labelled cards with Jev, then searches every combination of
         cut-offs for the one that best matches how you triaged them.</p>
@@ -39,24 +43,26 @@
         <li><b id="fScored">0</b> already scored — those cost nothing to reuse</li>
         <li><b id="fCost">$0.0000</b> estimated for the rest</li>
       </ul>
-      <div id="fitWarn" class="warn" hidden></div>
-      <button id="runFit" class="primary big">Fit thresholds</button>
+      <div id="fitWarn" class="msg warn flush" hidden></div>
+      <button id="runFit" class="primary">Fit thresholds</button>
       <p class="hint">The fit does not chase raw accuracy. Calling a job red that you would have
         applied to is the worst outcome, so it is weighted heaviest; a green you would have
         skipped costs less; being one step out is cheap. Grey counts as an honest abstention.</p>
     </div>
     <div id="fitBusy" hidden>
-      <div class="bar"><i id="fitfill"></i></div>
+      <div class="meter"><i id="fitfill"></i></div>
       <p id="fitStatus" class="lead">Scoring…</p>
     </div>
     <div id="fitResult" hidden></div>
   </section>
 
   <!-- 3. APPLY ---------------------------------------------------------- -->
-  <section id="paneApply" class="pane" hidden>
+  <section id="paneApply" class="card" hidden>
     <div id="applyBody"><p class="lead">Run the fit first.</p></div>
   </section>
 </main>
+</div>
+</div>
 <script type="module" src="calibrate.js"></script>
 </body>
 </html>

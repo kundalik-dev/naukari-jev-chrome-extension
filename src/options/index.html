@@ -2,134 +2,222 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Naukri Job Fit — Settings</title>
+  <meta name="viewport" content="width=device-width">
+  <title>Settings · Naukri Job Fit</title>
+  <script src="../ui/theme.js"></script>
+  <link rel="stylesheet" href="../ui/ui.css">
   <link rel="stylesheet" href="options.css">
 </head>
 <body>
-<main>
-  <header>
-    <h1>Naukri Job Fit</h1>
-    <p class="sub">Scores job cards against your profile using <strong>Jev</strong>, a decision
-      model, and paints a red / orange / green bar on each card as you scroll.</p>
-  </header>
+<div class="app">
+<aside id="sidebar"></aside>
+<div>
+<header id="topbar"></header>
+<main class="narrow">
 
-  <section>
-    <h2>1 · OpenRouter key</h2>
-    <p class="hint">One key covers both Jev and the chat model. Use a
-      <strong>dedicated key with a spend limit</strong>, not your main one — it is stored in this
-      browser profile and is readable by anyone with access to it or to devtools.</p>
-    <label for="apiKey">API key</label>
-    <input id="apiKey" type="password" spellcheck="false" autocomplete="off" placeholder="sk-or-v1-…">
-    <div class="row">
-      <div class="col">
-        <label for="jevModel">Decision model (scoring)</label>
-        <input id="jevModel" type="text" spellcheck="false" placeholder="typesafe/jev-1.14">
+  <!-- PROFILE ---------------------------------------------------------- -->
+  <section data-view="profile" hidden>
+    <div class="page-head"><div>
+      <h2>Your profile</h2>
+      <p>Every job is scored against this. Write it in Markdown, then parse it once.</p>
+    </div></div>
+    <div class="card">
+      <h3>Profile text</h3>
+      <p>Keep it tight. It is sent with every scoring call, and accuracy drops when it carries
+        detail that does not bear on fit.</p>
+      <label class="sr" for="profileMd">Profile text</label>
+      <textarea id="profileMd" rows="19" spellcheck="false"></textarea>
+      <div class="actions under">
+        <button id="parseBtn" class="primary" type="button">Save and parse</button>
+        <button id="templateBtn" type="button">Insert template</button>
+        <span id="tokenCount" class="count"></span>
       </div>
-      <div class="col">
-        <label for="chatModel">Chat model (profile + deep dive)</label>
-        <input id="chatModel" type="text" spellcheck="false" placeholder="anthropic/claude-sonnet-5-5">
-      </div>
+      <div id="parseMsg" class="msg" role="status" hidden></div>
     </div>
-  </section>
-
-  <section>
-    <h2>2 · Your profile</h2>
-    <p class="hint">Write Markdown. It is converted to JSON once and cached — not re-parsed per
-      job. Keep it tight: this JSON is resent on every scoring call, and accuracy drops when the
-      model has to wade through detail that does not bear on fit.</p>
-    <textarea id="profileMd" rows="18" spellcheck="false"></textarea>
-    <div class="bar">
-      <button id="parseBtn" class="primary" type="button">Parse profile</button>
-      <button id="templateBtn" type="button">Insert template</button>
-      <span id="tokenCount" class="count"></span>
-    </div>
-    <div id="parseMsg" class="msg" hidden></div>
-    <details id="jsonBox" hidden>
-      <summary>Parsed JSON <span id="profileVer" class="ver"></span></summary>
+    <details id="jsonBox" class="card" hidden>
+      <summary>What the parser understood <span id="profileVer" class="muted"></span></summary>
       <pre id="profileJson"></pre>
     </details>
   </section>
 
-  <section>
-    <h2>3 · Thresholds</h2>
-    <p class="hint">Jev returns a fit score from 0 to 3. These cutoffs turn it into a colour.
-      Tune them after you have seen a few hundred cards — the defaults are a starting guess,
-      not a calibration.</p>
-    <div class="slider">
-      <label for="thGreen">Green at or above</label>
-      <input id="thGreen" type="range" min="0" max="3" step="0.05">
-      <output id="thGreenOut"></output>
-    </div>
-    <div class="slider">
-      <label for="thOrange">Orange at or above</label>
-      <input id="thOrange" type="range" min="0" max="3" step="0.05">
-      <output id="thOrangeOut"></output>
-    </div>
-    <div class="slider">
-      <label for="thConf">Grey below confidence</label>
-      <input id="thConf" type="range" min="0" max="1" step="0.01">
-      <output id="thConfOut"></output>
-    </div>
-    <div class="slider">
-      <label for="thDeal">Red when dealbreaker above</label>
-      <input id="thDeal" type="range" min="0" max="1" step="0.01">
-      <output id="thDealOut"></output>
-    </div>
-    <p class="hint small">Grey means the model was not confident enough to call it. That is a
-      real answer, not a failure — read those listings yourself.</p>
-    <div class="calib">
-      <div>
-        <strong>Don't guess — calibrate.</strong>
-        <p class="hint small" style="margin:2px 0 0">Triage some real cards, and the fit works
-          out the cut-offs that best reproduce your own judgement. Takes a few minutes and
-          costs well under a cent.</p>
+  <!-- MODEL ------------------------------------------------------------ -->
+  <section data-view="model" hidden>
+    <div class="page-head"><div>
+      <h2>AI model</h2>
+      <p>One OpenRouter key covers scoring and the full-description analysis.</p>
+    </div></div>
+    <div class="card">
+      <h3>OpenRouter key</h3>
+      <p>Use a <strong>dedicated key with a spend limit</strong>, not your main one. It is stored
+        in this browser profile and is readable by anyone with access to it.</p>
+      <div class="field">
+        <label for="apiKey">API key</label>
+        <input id="apiKey" type="password" spellcheck="false" autocomplete="off" placeholder="sk-or-v1-…">
       </div>
-      <button id="calibrateBtn" class="primary" type="button">Calibrate&nbsp;&rarr;</button>
     </div>
-  </section>
-
-  <section>
-    <h2>4 · Display</h2>
-    <label class="check"><input id="enabled" type="checkbox"> Scoring on</label>
-    <label class="check"><input id="fadeRed" type="checkbox"> Fade poor matches</label>
-    <label class="check"><input id="hideRed" type="checkbox"> Hide poor matches entirely</label>
-    <hr>
-    <label class="check"><input id="offlineMode" type="checkbox"> Offline mode — score locally, no API calls</label>
-    <p class="hint small">Uses keyword overlap instead of Jev. Free, instant, and much blunter:
-      it cannot tell that Playwright experience transfers to Cypress. Good for previewing the UI,
-      and as a baseline to check whether Jev is worth its cost on your own labels.</p>
-  </section>
-
-  <section>
-    <h2>5 · Saved jobs &amp; companies</h2>
-    <p class="hint">Keeps a local record of every job it scores, with the score and the reasoning,
-      plus one row per company — its type, and any HR contact the posting itself printed. It never
-      leaves this browser profile and is never sent anywhere.</p>
-    <label class="check"><input id="captureEnabled" type="checkbox"> Capture scored jobs and companies</label>
-    <label class="check"><input id="captureContacts" type="checkbox"> Also capture HR email and phone from the posting text</label>
-    <p class="hint small">Contacts are only ever read out of what the posting itself publishes —
-      nothing is looked up elsewhere. A card carries ~150 characters, so most contacts turn up only
-      after a deep dive, which reads the full description.</p>
-    <div class="calib" id="manageCard">
-      <div>
-        <strong>Your saved jobs.</strong>
-        <p class="hint small" style="margin:2px 0 0">View, edit and delete what has been captured —
-          scores, analyses, company types and contacts.</p>
+    <div class="card">
+      <h3>Models</h3>
+      <p>Leave a box empty to go back to its default.</p>
+      <div class="cols">
+        <div class="field">
+          <label for="jevModel">Scoring</label>
+          <input id="jevModel" type="text" spellcheck="false" placeholder="typesafe/jev-1.14">
+        </div>
+        <div class="field">
+          <label for="chatModel">Profile parsing and deep analysis</label>
+          <input id="chatModel" type="text" spellcheck="false" placeholder="anthropic/claude-sonnet-5-5">
+        </div>
       </div>
-      <button id="manageBtn" class="primary" type="button">Open&nbsp;&rarr;</button>
+    </div>
+    <div class="card">
+      <div class="setting">
+        <div>
+          <label for="offlineMode">Offline mode</label>
+          <p>Scores by keyword overlap on this computer: free, instant and much blunter. It cannot
+            tell that Playwright experience transfers to Cypress.</p>
+        </div>
+        <input id="offlineMode" class="switch" type="checkbox" role="switch">
+      </div>
     </div>
   </section>
 
-  <footer>
-    <button id="saveBtn" class="primary" type="button">Save settings</button>
-    <button id="clearBtn" class="danger" type="button">Clear cached verdicts</button>
-    <span id="saveMsg" class="msg inline" hidden></span>
-  </footer>
+  <!-- SCORING ---------------------------------------------------------- -->
+  <section data-view="scoring" hidden>
+    <div class="page-head"><div>
+      <h2>Scoring</h2>
+      <p>When cards are scored, where each colour starts, and how poor matches look.</p>
+    </div></div>
+    <div class="card">
+      <h3>On Naukri</h3>
+      <p>What happens to job cards as you scroll.</p>
+      <div class="setting">
+        <div><label for="enabled">Score job cards</label><p>Turn off to pause without losing anything.</p></div>
+        <input id="enabled" class="switch" type="checkbox" role="switch">
+      </div>
+      <div class="setting">
+        <div><label for="fadeRed">Fade poor matches</label><p>Dims red cards so your eye skips them.</p></div>
+        <input id="fadeRed" class="switch" type="checkbox" role="switch">
+      </div>
+      <div class="setting">
+        <div><label for="hideRed">Hide poor matches</label><p>Removes red cards from the list entirely.</p></div>
+        <input id="hideRed" class="switch" type="checkbox" role="switch">
+      </div>
+    </div>
+    <div class="card">
+      <h3>Colour cut-offs</h3>
+      <p>Jobs get a fit score from 0 to 3. The defaults are a starting guess, so calibrate them
+        against your own choices instead of tuning by feel.</p>
+      <div class="slider">
+        <label for="thGreen"><i class="dot green"></i>Green at or above</label>
+        <input id="thGreen" type="range" min="0" max="3" step="0.05">
+        <output id="thGreenOut"></output>
+      </div>
+      <div class="slider">
+        <label for="thOrange"><i class="dot orange"></i>Orange at or above</label>
+        <input id="thOrange" type="range" min="0" max="3" step="0.05">
+        <output id="thOrangeOut"></output>
+      </div>
+      <div class="slider">
+        <label for="thConf"><i class="dot"></i>Grey below confidence</label>
+        <input id="thConf" type="range" min="0" max="1" step="0.01">
+        <output id="thConfOut"></output>
+      </div>
+      <div class="slider">
+        <label for="thDeal"><i class="dot red"></i>Red when dealbreaker above</label>
+        <input id="thDeal" type="range" min="0" max="1" step="0.01">
+        <output id="thDealOut"></output>
+      </div>
+      <p class="hint">Grey means the model was not confident enough to call it. That is a real
+        answer, so read those listings yourself.</p>
+      <div class="actions under"><a class="btn" href="../calibrate/index.html">Calibrate cut-offs</a></div>
+    </div>
+  </section>
 
-  <p class="disclaimer">The border is a <strong>screening aid</strong>, not a verdict. Tier 1
-    scores a ~150-character excerpt from the card, not the full posting. Nothing here applies to
-    jobs, saves them, or changes your Naukri account.</p>
+  <!-- DATA ------------------------------------------------------------- -->
+  <section data-view="data" hidden>
+    <div class="page-head"><div>
+      <h2>Saved data</h2>
+      <p>What is recorded as you browse. The saved record stays in this browser profile.</p>
+    </div></div>
+    <div class="card">
+      <h3>Recording</h3>
+      <p>Turning these off stops new entries. What is already saved stays, and stays editable.</p>
+      <div class="setting">
+        <div>
+          <label for="captureEnabled">Save scored jobs and companies</label>
+          <p>Keeps each job's score and reasoning, plus one row per company.</p>
+        </div>
+        <input id="captureEnabled" class="switch" type="checkbox" role="switch">
+      </div>
+      <div class="setting">
+        <div>
+          <label for="captureContacts">Save HR email and phone</label>
+          <p>Only what the posting itself prints; nothing is looked up elsewhere. Most turn up
+            after a deep analysis, which reads the full description.</p>
+        </div>
+        <input id="captureContacts" class="switch" type="checkbox" role="switch">
+      </div>
+    </div>
+    <div class="card">
+      <div class="setting">
+        <div>
+          <b>Cached scores</b>
+          <p>Clears cached scores and analyses and resets the counters, so cards are scored again.
+            Saved jobs, companies and labels stay.</p>
+        </div>
+        <button id="clearBtn" class="danger" type="button">Clear cache</button>
+      </div>
+      <div id="cacheMsg" class="msg ok" role="status" hidden></div>
+    </div>
+  </section>
+
+  <!-- BACKUP ----------------------------------------------------------- -->
+  <section data-view="backup" hidden>
+    <div class="page-head"><div>
+      <h2>Backup</h2>
+      <p>Move everything to another browser, or keep a copy, in one JSON file.</p>
+    </div></div>
+    <div class="card">
+      <h3>Export</h3>
+      <p>Settings, profile, saved jobs, companies, notes, calibration labels and cached scores. The
+        file is not encrypted, so store it somewhere private.</p>
+      <div class="setting">
+        <div><label for="exportKey">Include my OpenRouter API key</label><p>Anyone with the file could spend from it.</p></div>
+        <input id="exportKey" class="switch" type="checkbox" role="switch">
+      </div>
+      <div class="actions under"><button id="exportAllBtn" class="primary" type="button">Export all data</button></div>
+    </div>
+    <div class="card">
+      <h3>Import</h3>
+      <p>The file is checked first, and nothing changes until you choose how to bring it in.</p>
+      <button id="importBtn" type="button">Choose a file…</button>
+      <input id="importFile" type="file" accept=".json,application/json" hidden>
+      <div id="importBox" class="import" hidden>
+        <strong id="importTitle"></strong>
+        <p id="importSummary" class="hint"></p>
+        <p class="hint"><strong>Merge</strong> adds to what is here and keeps your notes and stars.
+          Your settings stay, unless this browser has no profile yet.
+          <strong>Replace</strong> deletes what is here and uses the file's version of every
+          section it contains.</p>
+        <div class="actions under">
+          <button id="mergeBtn" class="primary" type="button">Merge</button>
+          <button id="replaceBtn" class="danger" type="button">Replace</button>
+          <button id="importCancelBtn" type="button">Cancel</button>
+        </div>
+      </div>
+    </div>
+    <div id="backupMsg" class="msg" role="status" hidden></div>
+  </section>
+
+  <div id="saveBar" class="savebar" hidden>
+    <span>You have unsaved changes</span>
+    <button id="discardBtn" type="button">Discard</button>
+    <button id="saveBtn" class="primary" type="button">Save changes</button>
+  </div>
+  <div id="saveMsg" class="toast" role="status" hidden></div>
 </main>
+</div>
+</div>
 <script type="module" src="options.js"></script>
 </body>
 </html>

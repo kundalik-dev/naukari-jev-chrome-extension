@@ -12,6 +12,8 @@ const watch = process.argv.includes('--watch');
 const classic = {
   'content/listing': 'src/content/listing.ts',
   'content/detail': 'src/content/detail.ts',
+  // Blocking <head> script on every extension page; see the file for why.
+  'ui/theme': 'src/ui/theme.ts',
 };
 
 // The service worker ("type": "module") and the extension pages load as
@@ -51,6 +53,7 @@ async function copyStatic() {
   }
   for (const [from, to] of [
     ['src/content/overlay.css', 'content/overlay.css'],
+    ['src/ui/ui.css', 'ui/ui.css'],
     ['src/options/index.html', 'options/index.html'],
     ['src/options/options.css', 'options/options.css'],
     ['src/popup/index.html', 'popup/index.html'],

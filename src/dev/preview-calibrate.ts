@@ -9,7 +9,7 @@
 // ---------------------------------------------------------------------------
 import { fitThresholds, type Label, type LabelledCard } from '../shared/calibrate.ts';
 import { heuristicScore } from '../shared/heuristic.ts';
-import { DEFAULT_THRESHOLDS, type JobCard, type Profile, type Thresholds } from '../shared/types.ts';
+import { DEFAULT_SETTINGS, DEFAULT_THRESHOLDS, type JobCard, type Profile, type Thresholds } from '../shared/types.ts';
 import { parseExperience, parseSalaryLpa, parseLocation, cleanTeaser } from '../content/extract.ts';
 
 type Raw = Record<string, Record<string, unknown>>;
@@ -50,6 +50,8 @@ const answersFor = (c: JobCard) => {
     getURL: (p: string) => `/${p}`,
     sendMessage: async (msg: any) => {
       switch (msg.type) {
+        case 'GET_SETTINGS':
+          return { ...DEFAULT_SETTINGS, profileMarkdown: '# Preview User', profileJson: profile };
         case 'GET_CORPUS':
           return { cards, labels, scoredIds: [], thresholds, model: 'preview/heuristic',
                    hasKey: true, hasProfile: true, offlineMode: false };

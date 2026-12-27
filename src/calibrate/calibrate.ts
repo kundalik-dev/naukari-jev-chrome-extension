@@ -1,5 +1,6 @@
 import type { JobCard, Thresholds } from '../shared/types.ts';
 import { confidenceNote, type Evaluation, type FitResult, type Label } from '../shared/calibrate.ts';
+import { mountShell } from '../ui/shell.ts';
 
 // ---------------------------------------------------------------------------
 // The in-extension calibration page. Three steps: label real cards, fit
@@ -17,6 +18,8 @@ type Corpus = {
   hasProfile: boolean;
   offlineMode: boolean;
 };
+
+mountShell('calibrate');
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const send = <T,>(msg: unknown): Promise<T> => chrome.runtime.sendMessage(msg) as Promise<T>;
@@ -60,18 +63,18 @@ function renderLabel() {
   const stage = $('stage');
 
   if (!total) {
-    stage.innerHTML = `<div class="warn"><b>No cards yet.</b> Open a Naukri search and scroll.
+    stage.innerHTML = `<div class="msg warn flush"><b>No cards yet.</b> Open a Naukri search and scroll.
       Every card the extension sees is remembered here — browsing is what builds the set.
       Come back once you have 60 or more.</div>`;
     return;
   }
   if (cursor >= total) {
     const note = confidenceNote(done);
-    stage.innerHTML = `<div class="${note.level === 'thin' ? 'warn' : 'ok'}">
+    stage.innerHTML = `<div class="${note.level === 'thin' ? 'msg warn flush' : 'msg ok flush'}">
         <b>${done} of ${total} labelled.</b> ${esc(note.text)}</div>
-      <div class="nav2" style="margin-top:14px">
+      <div class="nav2">
         <button id="again">Review from the start</button>
-        <button id="toFit">Go to step 2 &rarr;</button>
+        <button id="toFit" class="primary">Go to step 2 &rarr;</button>
       </div>`;
     $('again').addEventListener('click', () => { cursor = 0; renderLabel(); });
     $('toFit').addEventListener('click', () => show('fit'));
@@ -84,7 +87,7 @@ function renderLabel() {
     <div class="jobcard">
       <p class="jtitle"><a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.title)}</a></p>
       <div class="jco">${esc(c.company)}${c.companyRating ? ` · ★ ${c.companyRating}` : ''}${
-        c.postedBy ? `<span class="flag">via ${esc(c.postedBy)}</span>` : ''}</div>
+        c.postedBy ? `<span class="pill orange">via ${esc(c.postedBy)}</span>` : ''}</div>
       <div class="jmeta">
         <span><b>Exp</b> ${esc(c.experienceText ?? '—')}</span>
         <span><b>Salary</b> ${esc(c.salaryText ?? 'not disclosed')}</span>
@@ -95,9 +98,9 @@ function renderLabel() {
       ${c.teaser ? `<p class="jteaser">${esc(c.teaser)}</p>` : ''}
     </div>
     <div class="btns">
-      <button class="bg" data-l="green">I'd apply<kbd>1</kbd></button>
-      <button class="bo" data-l="orange">Maybe<kbd>2</kbd></button>
-      <button class="br" data-l="red">I'd skip<kbd>3</kbd></button>
+      <button data-l="green"><i class="dot green"></i>I'd apply<kbd>1</kbd></button>
+      <button data-l="orange"><i class="dot orange"></i>Maybe<kbd>2</kbd></button>
+      <button data-l="red"><i class="dot red"></i>I'd skip<kbd>3</kbd></button>
     </div>
     <div class="nav2">
       <button id="back">&larr; Back<kbd>&larr;</kbd></button>
@@ -122,7 +125,8 @@ function setLabel(label: Label) {
 }
 
 addEventListener('keydown', (e) => {
-  if ($('paneLabel').hidden) return;
+  // Leave browser shortcuts such as Alt+Left alone.
+  if ($('paneLabel').hidden || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === '1') setLabel('green');
   else if (e.key === '2') setLabel('orange');
   else if (e.key === '3') setLabel('red');
@@ -182,8 +186,8 @@ $('runFit').addEventListener('click', async () => {
   out.hidden = false;
 
   if (!res.ok || !res.fit) {
-    out.innerHTML = `<div class="err">${esc(res.error ?? 'Fit failed')}</div>
-      <button class="ghost" id="retry">Back</button>`;
+    out.innerHTML = `<div class="msg err flush">${esc(res.error ?? 'Fit failed')}</div>
+      <button id="retry">Back</button>`;
     $('retry').addEventListener('click', () => { $('fitIntro').hidden = false; out.hidden = true; renderFitIntro(); });
     return;
   }
@@ -208,7 +212,7 @@ function evalBlock(title: string, e: Evaluation, cls: string) {
 
 function confusionTable(e: Evaluation) {
   const cols: Label[] = ['green', 'orange', 'red'];
-  const dot = (c: string) => `<span class="dot" style="background:var(--${c})"></span>`;
+  const dot = (c: string) => `<span class="dot ${c}"></span>`;
   const rows = (['green', 'orange', 'red', 'grey'] as const).map((p) => {
     const cells = cols.map((w) => {
       const n = e.confusion[p][w];
@@ -228,7 +232,7 @@ function renderFitResult(fit: FitResult, keyword: FitResult | null, scored: numb
   const note = confidenceNote(scored);
   const better = fit.costSaved > 0;
   return `
-    ${failed ? `<div class="warn">${failed} card${failed > 1 ? 's' : ''} could not be scored and ${failed > 1 ? 'were' : 'was'} left out.</div>` : ''}
+    ${failed ? `<div class="msg warn flush">${failed} card${failed > 1 ? 's' : ''} could not be scored and ${failed > 1 ? 'were' : 'was'} left out.</div>` : ''}
     <p class="lead">Fitted on <b>${scored}</b> labelled cards${spent ? ` · spent $${spent.toFixed(4)}` : ''}.</p>
     <div class="cmp">
       ${evalBlock('Your current cut-offs', fit.baseline, 'now')}
@@ -237,15 +241,15 @@ function renderFitResult(fit: FitResult, keyword: FitResult | null, scored: numb
     <p class="lead">${better
       ? `<span class="delta">Mistake cost drops by ${fit.costSaved}</span> — the fitted cut-offs match your judgement better.`
       : `<span class="delta bad">No improvement.</span> Your current cut-offs already fit your labels as well as anything else does. Nothing to change.`}</p>
-    <h4 style="font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:18px 0 4px">Where it still disagrees</h4>
+    <h4 class="eyebrow">Where it still disagrees</h4>
     ${confusionTable(fit.tuned)}
     <p class="hint">Green cells are agreement. Red cells are the expensive mistakes: a job
       called red that you would have applied to, or called green that you would have skipped.</p>
     ${keyword ? worthItBlock(fit, keyword) : ''}
-    <div class="${note.level === 'thin' ? 'warn' : 'ok'}" style="margin:14px 0">${esc(note.text)}</div>
-    <div class="nav2" style="margin-top:14px">
+    <div class="${note.level === 'thin' ? 'msg warn flush' : 'msg ok flush'}">${esc(note.text)}</div>
+    <div class="nav2">
       <button id="refit">Back</button>
-      <button id="toApply">${better ? 'Review and apply &rarr;' : 'See the numbers &rarr;'}</button>
+      <button id="toApply" class="primary">${better ? 'Review and apply &rarr;' : 'See the numbers &rarr;'}</button>
     </div>`;
 }
 
@@ -264,7 +268,7 @@ function worthItBlock(fit: FitResult, keyword: FitResult) {
       : `<b>Keyword matching wins by ${-d} points here.</b> Either the sample is too small to
          separate them, or your profile needs sharpening. Consider offline mode in Settings
          before paying for Jev.`;
-  return `<h4 style="font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:18px 0 4px">Is Jev earning its cost?</h4>
+  return `<h4 class="eyebrow">Is Jev earning its cost?</h4>
     <div class="cmp">
       ${evalBlock('Jev (paid)', fit.tuned, d >= 0 ? 'next' : 'now')}
       ${evalBlock('Free keyword matching', keyword.tuned, d < 0 ? 'next' : 'now')}
@@ -278,14 +282,14 @@ function renderApply() {
   const body = $('applyBody');
   if (!lastFit) {
     body.innerHTML = `<p class="lead">Run the fit first.</p>
-      <button class="ghost" id="goFit">Go to step 2</button>`;
+      <button id="goFit">Go to step 2</button>`;
     $('goFit').addEventListener('click', () => show('fit'));
     return;
   }
   const t = lastFit.thresholds;
   const c = corpus.thresholds;
   const row = (label: string, now: number, next: number) =>
-    `<div><span>${label}</span><b>${next}</b>${now !== next ? ` <span style="font-size:11.5px">was ${now}</span>` : ''}</div>`;
+    `<div><span>${label}</span><b>${next}</b>${now !== next ? ` <span>was ${now}</span>` : ''}</div>`;
 
   body.innerHTML = `
     <p class="lead">These replace your current cut-offs. Cached verdicts are cleared, so cards
@@ -296,8 +300,8 @@ function renderApply() {
       ${row('Grey below confidence', c.minConfidence, t.minConfidence)}
       ${row('Red when dealbreaker above', c.dealbreaker, t.dealbreaker)}
     </div>
-    <button class="primary big" id="doApply">Apply these thresholds</button>
-    <p class="hint" style="margin-top:12px">You can change them by hand in Settings afterwards,
+    <button class="primary" id="doApply">Apply these thresholds</button>
+    <p class="hint">You can change them by hand under Scoring afterwards,
       and re-run this whenever your profile or your standards shift.</p>`;
 
   $('doApply').addEventListener('click', async () => {
@@ -305,7 +309,7 @@ function renderApply() {
     btn.disabled = true;
     await send({ type: 'APPLY_THRESHOLDS', thresholds: t });
     corpus.thresholds = t;
-    body.innerHTML = `<div class="ok"><b>Applied.</b> Your cut-offs are now
+    body.innerHTML = `<div class="msg ok flush"><b>Applied.</b> Your cut-offs are now
       green ≥ ${t.green}, orange ≥ ${t.orange}, grey below ${t.minConfidence} confidence,
       red when a dealbreaker is over ${t.dealbreaker}. Open a Naukri search to see them.</div>`;
   });

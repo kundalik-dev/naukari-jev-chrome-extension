@@ -7,6 +7,10 @@ import {
   companyKey, inferCompanyType, mergeList,
   type CompanyRecord, type CompanyType, type JobRecord,
 } from '../shared/db.ts';
+import {
+  MERGERS, STORE_NAMES, settingsAfterImport,
+  type BackupStores, type ImportMode, type ParsedBackup, type StoreName,
+} from '../shared/backup.ts';
 
 // ---------------------------------------------------------------------------
 // Persistence. Two stores, on purpose:
@@ -450,4 +454,79 @@ export async function bumpStats(patch: {
 
 export async function resetStats(): Promise<void> {
   await chrome.storage.local.set({ stats: ZERO });
+}
+
+// --- backup ---------------------------------------------------------------
+//
+// Called from the Settings page directly rather than through the worker: a
+// full backup can outgrow the 64 MB limit on extension messages, and the
+// worker can be stopped partway. Unlike the cache helpers above, nothing here
+// swallows an error - a backup that silently came out empty is worse than none.
+
+const STORE_OF: Record<StoreName, string> = {
+  jobs: JOBS, companies: COMPANIES, cards: CARDS, labels: LABELS,
+  answers: ANSWERS, verdicts: VERDICTS, analyses: ANALYSES,
+};
+
+/** Every row of every store, read in one transaction so they agree. */
+export async function dumpStores(): Promise<BackupStores> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const t = db.transaction(Object.values(STORE_OF), 'readonly');
+    const out: Record<string, unknown[]> = {};
+    for (const name of STORE_NAMES) {
+      const req = t.objectStore(STORE_OF[name]).getAll();
+      req.onsuccess = () => { out[name] = req.result; };
+    }
+    t.oncomplete = () => resolve(out as unknown as BackupStores);
+    t.onabort = () => reject(t.error ?? new Error('Could not read the database'));
+  });
+}
+
+/**
+ * Write a checked backup. All stores change in one transaction, so a failure
+ * partway (a full disk, say) leaves the existing data exactly as it was.
+ * Sections the file did not carry are left alone, even when replacing.
+ */
+async function restoreStores(stores: Partial<BackupStores>, mode: ImportMode): Promise<void> {
+  const names = STORE_NAMES.filter((n) => stores[n]);
+  if (!names.length) return;
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const t = db.transaction(names.map((n) => STORE_OF[n]), 'readwrite');
+    t.oncomplete = () => resolve();
+    t.onabort = () => reject(t.error ?? new Error('The import was cancelled'));
+
+    const write = <K extends StoreName>(name: K): void => {
+      const store = t.objectStore(STORE_OF[name]);
+      const merge = MERGERS[name];
+      if (mode === 'replace') store.clear();
+      for (const row of stores[name] as BackupStores[K][number][]) {
+        // Reading back even when replacing means a key repeated within the
+        // file is combined rather than silently dropped.
+        const req = store.get((row as unknown as Record<string, string>)[store.keyPath as string]!);
+        req.onsuccess = () => {
+          const mine = req.result as BackupStores[K][number] | undefined;
+          store.put(mine ? merge(mine, row) : row);
+        };
+      }
+    };
+    names.forEach((n) => write(n));
+  });
+}
+
+export async function importBackup(parsed: ParsedBackup, mode: ImportMode): Promise<void> {
+  const [current, stats] = await Promise.all([getSettings(), getStats()]);
+  await restoreStores(parsed.stores, mode);
+  await refreshCompanyCounts();
+
+  const settings = settingsAfterImport(current, parsed, mode);
+  // Counters are not added together: importing twice would double them.
+  const useStats = parsed.stats && (mode === 'replace' || stats.scored === 0);
+  await chrome.storage.local.set({
+    ...(settings ? { settings } : {}),
+    ...(useStats ? { stats: parsed.stats } : {}),
+    // Tells an open Saved jobs page to reload.
+    importedAt: Date.now(),
+  });
 }

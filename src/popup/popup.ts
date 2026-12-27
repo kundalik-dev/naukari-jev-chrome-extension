@@ -1,6 +1,7 @@
 import type { Settings, Stats } from '../shared/types.ts';
+import { $, themeButton } from '../ui/dom.ts';
 
-const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+themeButton($<HTMLButtonElement>('themeBtn'));
 
 async function refresh(): Promise<void> {
   const [s, stats] = await Promise.all([
