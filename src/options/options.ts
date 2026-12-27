@@ -1,10 +1,10 @@
 import type { Profile, Settings } from '../shared/types.ts';
+import { buildBackup, parseBackup, type ImportMode, type ParsedBackup } from '../shared/backup.ts';
+import { dumpStores, getStats, importBackup } from '../background/store.ts';
+import { $ } from '../ui/dom.ts';
+import { mountShell } from '../ui/shell.ts';
 
-const $ = <T extends HTMLElement>(id: string): T => {
-  const el = document.getElementById(id);
-  if (!el) throw new Error(`missing element #${id}`);
-  return el as T;
-};
+mountShell('options');
 
 const els = {
   apiKey: $<HTMLInputElement>('apiKey'),
@@ -26,7 +26,10 @@ const els = {
   captureContacts: $<HTMLInputElement>('captureContacts'),
   saveBtn: $<HTMLButtonElement>('saveBtn'),
   clearBtn: $<HTMLButtonElement>('clearBtn'),
-  saveMsg: $<HTMLSpanElement>('saveMsg'),
+  saveMsg: $<HTMLDivElement>('saveMsg'),
+  saveBar: $<HTMLDivElement>('saveBar'),
+  discardBtn: $<HTMLButtonElement>('discardBtn'),
+  cacheMsg: $<HTMLDivElement>('cacheMsg'),
 };
 
 const sliders = [
@@ -57,7 +60,7 @@ SDET / QA Architect / Platform QA. Product companies preferred over services.
 
 function msg(el: HTMLElement, text: string, kind: 'ok' | 'err' | 'busy'): void {
   el.textContent = text;
-  el.className = `msg ${kind}${el.classList.contains('inline') ? ' inline' : ''}`;
+  el.className = `msg ${kind}`;
   el.hidden = false;
 }
 
@@ -92,7 +95,45 @@ function render(s: Settings): void {
   }
 
   if (s.profileJson) showProfile(s.profileJson, s.profileVersion);
+  else els.jsonBox.hidden = true;
   updateTokenCount();
+  markSaved();
+}
+
+// --- unsaved changes ------------------------------------------------------
+//
+// The form is spread over several views, so an edit can be out of sight when
+// it matters. One bar covers them all, and leaving the page asks first.
+
+const fields = [
+  els.apiKey, els.jevModel, els.chatModel, els.profileMd, els.enabled, els.fadeRed, els.hideRed,
+  els.offlineMode, els.captureEnabled, els.captureContacts,
+  ...sliders.map(([input]) => $<HTMLInputElement>(input)),
+];
+const formState = (): string => JSON.stringify(
+  fields.map((f) => (f instanceof HTMLInputElement && f.type === 'checkbox' ? f.checked : f.value)));
+
+let savedState = '';
+const isDirty = (): boolean => formState() !== savedState;
+const updateSaveBar = (): void => { els.saveBar.hidden = !isDirty(); };
+function markSaved(): void {
+  savedState = formState();
+  updateSaveBar();
+}
+
+for (const f of fields) f.addEventListener('input', updateSaveBar);
+addEventListener('beforeunload', (e) => { if (isDirty()) e.preventDefault(); });
+
+// Settings can change elsewhere (the popup's switches). Follow along, unless
+// that would overwrite what is being typed here.
+chrome.storage.onChanged.addListener((c, area) => {
+  if (area === 'local' && c['settings'] && !isDirty()) void getSettings().then(render);
+});
+
+function toast(text: string): void {
+  els.saveMsg.textContent = text;
+  els.saveMsg.hidden = false;
+  setTimeout(() => { els.saveMsg.hidden = true; }, 2200);
 }
 
 function showProfile(p: Profile, version: string): void {
@@ -148,28 +189,20 @@ for (const [input, out] of sliders) {
   });
 }
 
-// The manage page frames this one with ?embed=1; in that case it supplies the
-// heading and the link back to saved jobs itself.
-if (new URLSearchParams(location.search).get('embed') === '1') {
-  document.body.classList.add('embed');
-}
-
 els.profileMd.addEventListener('input', updateTokenCount);
 els.captureEnabled.addEventListener('change', syncCaptureUi);
-
-$<HTMLButtonElement>('manageBtn').addEventListener('click', () => {
-  void chrome.tabs.create({ url: chrome.runtime.getURL('manage/index.html') });
-});
 
 els.templateBtn.addEventListener('click', () => {
   if (els.profileMd.value.trim() && !confirm('Replace what is in the profile box?')) return;
   els.profileMd.value = TEMPLATE;
   updateTokenCount();
+  updateSaveBar();
 });
 
 els.parseBtn.addEventListener('click', async () => {
   // Save first: parsing needs the key, and the worker reads it from storage.
   await saveForm();
+  markSaved();
 
   els.parseBtn.disabled = true;
   msg(els.parseMsg, 'Parsing your profile…', 'busy');
@@ -193,19 +226,126 @@ els.parseBtn.addEventListener('click', async () => {
 
 els.saveBtn.addEventListener('click', async () => {
   render(await saveForm());
-  msg(els.saveMsg, 'Saved', 'ok');
-  setTimeout(() => { els.saveMsg.hidden = true; }, 2200);
+  toast('Settings saved');
 });
 
-$<HTMLButtonElement>('calibrateBtn').addEventListener('click', () => {
-  void chrome.tabs.create({ url: chrome.runtime.getURL('calibrate/index.html') });
-});
+els.discardBtn.addEventListener('click', async () => { render(await getSettings()); });
 
 els.clearBtn.addEventListener('click', async () => {
-  if (!confirm('Clear every cached verdict and reset the counters?')) return;
+  if (!confirm('Clear every cached score and analysis, and reset the counters?')) return;
   await chrome.runtime.sendMessage({ type: 'RESET_CACHE' });
-  msg(els.saveMsg, 'Cache cleared', 'ok');
-  setTimeout(() => { els.saveMsg.hidden = true; }, 2200);
+  msg(els.cacheMsg, 'Cache cleared.', 'ok');
 });
+
+// --- backup ---------------------------------------------------------------
+
+const backup = {
+  exportKey: $<HTMLInputElement>('exportKey'),
+  exportBtn: $<HTMLButtonElement>('exportAllBtn'),
+  importBtn: $<HTMLButtonElement>('importBtn'),
+  file: $<HTMLInputElement>('importFile'),
+  box: $<HTMLDivElement>('importBox'),
+  title: $('importTitle'),
+  summary: $('importSummary'),
+  mergeBtn: $<HTMLButtonElement>('mergeBtn'),
+  replaceBtn: $<HTMLButtonElement>('replaceBtn'),
+  cancelBtn: $<HTMLButtonElement>('importCancelBtn'),
+  msg: $<HTMLDivElement>('backupMsg'),
+};
+
+/** The checked file waiting for the user to choose merge or replace. */
+let pending: ParsedBackup | null = null;
+
+const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+function setBackupBusy(busy: boolean): void {
+  for (const b of [backup.exportBtn, backup.importBtn, backup.mergeBtn, backup.replaceBtn, backup.cancelBtn]) {
+    b.disabled = busy;
+  }
+}
+
+function closeImport(): void {
+  pending = null;
+  backup.box.hidden = true;
+}
+
+function describe(p: ParsedBackup): string {
+  const s = p.stores;
+  const parts = ([
+    [s.jobs, 'jobs'], [s.companies, 'companies'], [s.cards, 'seen cards'],
+    [s.labels, 'calibration labels'], [s.verdicts, 'cached scores'], [s.analyses, 'deep analyses'],
+  ] as const).flatMap(([rows, name]) => (rows ? [`${rows.length} ${name}`] : []));
+  parts.push(p.settings
+    ? `settings ${p.hasApiKey ? 'with an API key' : 'without an API key'}`
+    : 'no settings');
+  return `Contains ${parts.join(', ')}.`
+    + (p.skipped ? ` ${p.skipped} unreadable entries will be skipped.` : '');
+}
+
+backup.exportBtn.addEventListener('click', async () => {
+  setBackupBusy(true);
+  try {
+    const [settings, stats, stores] = await Promise.all([getSettings(), getStats(), dumpStores()]);
+    const file = buildBackup({ settings, stats, stores }, { includeApiKey: backup.exportKey.checked });
+    const url = URL.createObjectURL(new Blob([JSON.stringify(file)], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `naukri-fit-backup-${file.exportedAt.slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    msg(backup.msg, `Exported ${stores.jobs.length} jobs, ${stores.companies.length} companies `
+      + `and your settings${file.settings.apiKey ? ', including your API key' : ''}.`, 'ok');
+  } catch (e) {
+    msg(backup.msg, `Export failed: ${errText(e)}`, 'err');
+  } finally {
+    setBackupBusy(false);
+  }
+});
+
+backup.importBtn.addEventListener('click', () => backup.file.click());
+
+backup.file.addEventListener('change', async () => {
+  const file = backup.file.files?.[0];
+  if (!file) return;
+  closeImport();
+  backup.msg.hidden = true;
+  try {
+    const parsed = parseBackup(await file.text());
+    pending = parsed;
+    const when = parsed.exportedAt ? new Date(parsed.exportedAt) : null;
+    backup.title.textContent = when && !Number.isNaN(when.getTime())
+      ? `Backup from ${when.toLocaleString()}` : file.name;
+    backup.summary.textContent = describe(parsed);
+    backup.box.hidden = false;
+  } catch (e) {
+    msg(backup.msg, errText(e), 'err');
+  } finally {
+    // So choosing the same file again still fires a change event.
+    backup.file.value = '';
+  }
+});
+
+backup.cancelBtn.addEventListener('click', closeImport);
+
+async function runImport(mode: ImportMode): Promise<void> {
+  if (!pending) return;
+  if (mode === 'replace'
+    && !confirm('Replace your data with this backup? What is here now is deleted and cannot be recovered.')) return;
+  setBackupBusy(true);
+  msg(backup.msg, 'Importing…', 'busy');
+  try {
+    await importBackup(pending, mode);
+    closeImport();
+    render(await getSettings());
+    msg(backup.msg, mode === 'merge' ? 'Backup merged.' : 'Data replaced from the backup.', 'ok');
+  } catch (e) {
+    msg(backup.msg, `Import failed: ${errText(e)}`, 'err');
+  } finally {
+    setBackupBusy(false);
+  }
+}
+
+backup.mergeBtn.addEventListener('click', () => void runImport('merge'));
+backup.replaceBtn.addEventListener('click', () => void runImport('replace'));
 
 void (async () => { render(await getSettings()); })();

@@ -2,67 +2,89 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Saved jobs — Naukri Job Fit</title>
+  <meta name="viewport" content="width=device-width">
+  <title>Naukri Job Fit</title>
+  <script src="../ui/theme.js"></script>
+  <link rel="stylesheet" href="../ui/ui.css">
   <link rel="stylesheet" href="manage.css">
 </head>
 <body>
+<div class="app">
+<aside id="sidebar"></aside>
+<div>
+<header id="topbar"></header>
 <main>
-  <header>
-    <div>
-      <h1>Saved jobs &amp; companies</h1>
-      <p class="sub">Every job this extension has scored, with its score and reasoning, and one row
-        per company. All of it is held in this browser profile and is never sent anywhere.</p>
-    </div>
-    <div class="hdr-actions">
-      <label class="switch" title="Save scored jobs and companies">
-        <input id="captureEnabled" type="checkbox"><span>Capturing</span>
-      </label>
-      <button id="exportBtn" class="ghost" type="button">Export JSON</button>
-    </div>
-  </header>
 
-  <p id="captureOff" class="banner" hidden>
-    Capturing is <strong>off</strong>, so nothing new is being saved. What is already here stays,
-    and stays editable.
-  </p>
-
-  <nav class="tabs">
-    <button class="tab on" data-pane="jobs"><b id="nJobs">0</b> Jobs</button>
-    <button class="tab" data-pane="companies"><b id="nCos">0</b> Companies</button>
-    <button class="tab" data-pane="settings">Settings</button>
-  </nav>
+  <!-- OVERVIEW --------------------------------------------------------- -->
+  <section data-view="overview" hidden>
+    <div class="page-head">
+      <div>
+        <h2>Overview</h2>
+        <p>What has been scored and saved in this browser.</p>
+      </div>
+      <a class="btn primary" href="https://www.naukri.com/mnjuser/recommendedjobs" target="_blank" rel="noreferrer">Open Naukri</a>
+    </div>
+    <div id="setup" class="msg warn flush" hidden></div>
+    <div id="tiles" class="tiles"></div>
+    <div class="split">
+      <div class="card">
+        <h3>Saved jobs by match</h3>
+        <p>Share of every job on record.</p>
+        <div id="breakdown"></div>
+      </div>
+      <div class="card">
+        <h3>Best matches</h3>
+        <p>Highest-scoring green jobs, newest first when tied.</p>
+        <div id="best"></div>
+      </div>
+    </div>
+  </section>
 
   <!-- JOBS ------------------------------------------------------------- -->
-  <section id="paneJobs" class="pane">
+  <section data-view="jobs" hidden>
+    <div class="page-head">
+      <div>
+        <h2>Jobs</h2>
+        <p>Every job that has been scored, with its reasoning, your notes and any contact the
+          posting printed.</p>
+      </div>
+      <div class="actions">
+        <label class="check"><input id="captureEnabled" class="switch" type="checkbox" role="switch"> Save new jobs</label>
+        <button id="exportBtn" type="button" title="Jobs and companies only. For a full backup, use Settings → Backup.">Export JSON</button>
+      </div>
+    </div>
+    <p id="captureOff" class="msg warn flush" hidden>Saving is off, so newly scored jobs are not
+      recorded. What is already here stays, and stays editable.</p>
+    <div class="card">
     <div class="filters">
-      <input id="q" type="search" placeholder="Search title, company, skills, notes…" spellcheck="false">
-      <select id="fColour">
+      <input id="q" type="search" aria-label="Search jobs" placeholder="Search title, company, skills, notes…" spellcheck="false">
+      <select id="fColour" aria-label="Colour">
         <option value="">Any colour</option>
         <option value="green">Green — strong</option>
         <option value="orange">Orange — partial</option>
         <option value="red">Red — poor</option>
         <option value="grey">Grey — unsure</option>
       </select>
-      <select id="fType">
+      <select id="fType" aria-label="Company type">
         <option value="">Any company type</option>
         <option value="product">Product</option>
         <option value="service">Service / consultancy</option>
         <option value="c2h">Contract to hire</option>
         <option value="unknown">Unknown</option>
       </select>
-      <select id="fSort">
+      <select id="fSort" aria-label="Sort by">
         <option value="scoredAt">Newest first</option>
         <option value="fitScore">Best fit first</option>
         <option value="company">Company A–Z</option>
         <option value="title">Title A–Z</option>
       </select>
-      <label class="check inline"><input id="fStar" type="checkbox"> Starred only</label>
+      <label class="check"><input id="fStar" type="checkbox"> Starred only</label>
     </div>
 
     <p class="count"><span id="jobCount"></span>
       <button id="clearJobs" class="link danger">Delete all jobs</button></p>
 
-    <table id="jobsTable" class="grid jobs">
+    <div class="scroll"><table id="jobsTable" class="grid">
       <thead>
         <tr>
           <th class="tog"><span class="sr">Details</span></th>
@@ -75,27 +97,26 @@
         </tr>
       </thead>
       <tbody id="jobList"></tbody>
-    </table>
+    </table></div>
     <p id="jobsEmpty" class="empty" hidden></p>
     <div id="jobsPager" class="pager" hidden></div>
+    </div>
   </section>
 
   <!-- COMPANIES -------------------------------------------------------- -->
-  <section id="paneCompanies" class="pane" hidden>
-    <div class="filters">
-      <input id="cq" type="search" placeholder="Search company, email, phone, notes…" spellcheck="false">
-      <select id="cType">
-        <option value="">Any type</option>
-        <option value="product">Product</option>
-        <option value="service">Service / consultancy</option>
-        <option value="c2h">Contract to hire</option>
-        <option value="unknown">Unknown</option>
-      </select>
-      <button id="addCoBtn" class="primary" type="button">Add company</button>
-      <button id="rescanBtn" class="ghost" type="button" title="Re-run the free keyword rules over every saved job. Types you set by hand are left alone.">Re-type from jobs</button>
+  <section data-view="companies" hidden>
+    <div class="page-head">
+      <div>
+        <h2>Companies</h2>
+        <p>One row per company. The type is a guess from the posting's wording; change it and your
+          answer is kept.</p>
+      </div>
+      <div class="actions">
+        <button id="rescanBtn" type="button" title="Re-run the free keyword rules over every saved job. Types you set by hand are left alone.">Re-type from jobs</button>
+        <button id="addCoBtn" class="primary" type="button">Add company</button>
+      </div>
     </div>
-
-    <div id="analyse" class="analyse">
+    <div id="analyse" class="card analyse">
       <div class="analyse-copy">
         <strong>Let the model settle the rest.</strong>
         <p id="analyseBlurb">Sends everything saved about each unsettled company — its postings,
@@ -106,35 +127,39 @@
       <button id="analyseBtn" class="primary" type="button">Analyse</button>
     </div>
     <div id="analyseProg" class="progline" hidden>
-      <div class="bar"><i id="analyseFill"></i></div>
+      <div class="meter"><i id="analyseFill"></i></div>
       <span id="analyseMsg"></span>
     </div>
-    <p id="analyseResult" class="msg ok" hidden></p>
+    <p id="analyseResult" class="msg ok flush" hidden></p>
+    <div class="card">
+    <div class="filters">
+      <input id="cq" type="search" aria-label="Search companies" placeholder="Search company, email, phone, notes…" spellcheck="false">
+      <select id="cType" aria-label="Company type">
+        <option value="">Any type</option>
+        <option value="product">Product</option>
+        <option value="service">Service / consultancy</option>
+        <option value="c2h">Contract to hire</option>
+        <option value="unknown">Unknown</option>
+      </select>
+    </div>
 
     <p class="count"><span id="coCount"></span>
       <button id="clearCos" class="link danger">Delete all companies</button></p>
 
-    <table id="cosTable" class="grid">
+    <div class="scroll"><table id="cosTable" class="grid">
       <thead>
         <tr><th>Company</th><th>Type</th><th>HR email</th><th>Phone</th><th class="num">Jobs</th><th></th></tr>
       </thead>
       <tbody id="coList"></tbody>
-    </table>
+    </table></div>
     <p id="cosEmpty" class="empty" hidden></p>
     <div id="cosPager" class="pager" hidden></div>
+    </div>
   </section>
 
-  <!-- SETTINGS --------------------------------------------------------- -->
-  <!-- The real options page, framed, so there is one copy of the settings UI
-       and its logic rather than two that drift apart. -->
-  <section id="paneSettings" class="pane pane-frame" hidden>
-    <iframe id="settingsFrame" title="Settings"></iframe>
-  </section>
-
-  <p id="disclaimer" class="disclaimer">Company type is a <strong>guess</strong> read off the posting's wording, not
-    a fact — edit any row and your version is kept from then on. Contacts are only what the posting
-    itself printed.</p>
 </main>
+</div>
+</div>
 
 <!-- company editor ------------------------------------------------------ -->
 <dialog id="coDlg">
@@ -163,7 +188,7 @@
 
     <p id="dErr" class="msg err" hidden></p>
     <menu>
-      <button id="dCancel" value="cancel" class="ghost" type="button" formnovalidate>Cancel</button>
+      <button id="dCancel" value="cancel" type="button" formnovalidate>Cancel</button>
       <button id="dSave" value="save" class="primary" type="submit">Save</button>
     </menu>
   </form>

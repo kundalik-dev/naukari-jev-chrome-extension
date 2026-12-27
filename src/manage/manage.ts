@@ -2,7 +2,9 @@ import {
   COMPANY_TYPE_LABEL, companyKey, formatPhone, isPendingAnalysis,
   type CompanyRecord, type CompanyType, type JobRecord,
 } from '../shared/db.ts';
-import type { Colour, DbSnapshot } from '../shared/types.ts';
+import type { Colour, DbSnapshot, Settings, Stats } from '../shared/types.ts';
+import { $, h } from '../ui/dom.ts';
+import { mountShell } from '../ui/shell.ts';
 
 // ---------------------------------------------------------------------------
 // Saved jobs & companies.
@@ -12,33 +14,7 @@ import type { Colour, DbSnapshot } from '../shared/types.ts';
 // from naukri.com, and an extension page runs with extension privileges.
 // ---------------------------------------------------------------------------
 
-const $ = <T extends HTMLElement>(id: string): T => {
-  const el = document.getElementById(id);
-  if (!el) throw new Error(`missing element #${id}`);
-  return el as T;
-};
-
-type Attrs = Record<string, string | boolean | number | undefined>;
-
-/** Minimal element builder. Text children are set as text, never parsed. */
-function h<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  attrs: Attrs = {},
-  ...kids: (Node | string | null | undefined | false)[]
-): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v === undefined || v === false) continue;
-    if (k === 'class') el.className = String(v);
-    else if (v === true) el.setAttribute(k, '');
-    else el.setAttribute(k, String(v));
-  }
-  for (const kid of kids) {
-    if (kid === null || kid === undefined || kid === false) continue;
-    el.append(typeof kid === 'string' ? document.createTextNode(kid) : kid);
-  }
-  return el;
-}
+mountShell('manage');
 
 const send = <T,>(msg: unknown) => chrome.runtime.sendMessage(msg) as Promise<T>;
 
@@ -138,11 +114,63 @@ async function load(): Promise<void> {
   byKey = new Map(db.companies.map((c) => [c.key, c]));
   $<HTMLInputElement>('captureEnabled').checked = db.captureEnabled;
   $('captureOff').hidden = db.captureEnabled;
-  $('nJobs').textContent = String(db.jobs.length);
-  $('nCos').textContent = String(db.companies.length);
   renderJobs();
   renderCompanies();
   renderAnalyse();
+  await renderOverview();
+}
+
+// --- overview -------------------------------------------------------------
+
+async function renderOverview(): Promise<void> {
+  const [s, stats] = await Promise.all([
+    send<Settings>({ type: 'GET_SETTINGS' }), send<Stats>({ type: 'GET_STATS' }),
+  ]);
+
+  // Only the next step, so a new user is never looking at a list of chores.
+  const step = !s.profileJson
+    ? { text: 'Nothing can be scored until you add a profile.', link: 'Add your profile', to: 'profile' }
+    : !s.apiKey && !s.offlineMode
+      ? { text: 'Scoring needs an OpenRouter key, or offline mode.', link: 'Set up the AI model', to: 'model' }
+      : !s.enabled
+        ? { text: 'Scoring is paused.', link: 'Turn it back on', to: 'scoring' }
+        : null;
+  $('setup').hidden = !step;
+  if (step) {
+    $('setup').replaceChildren(`${step.text} `, h('a', { href: `../options/index.html#${step.to}` }, step.link));
+  }
+
+  const count = (c: Colour): number => db.jobs.filter((j) => j.colour === c).length;
+  const total = db.jobs.length;
+  const starred = db.jobs.filter((j) => j.starred).length;
+  const untyped = db.companies.filter((c) => c.type === 'unknown').length;
+  const tile = (label: string, value: string, note: string): HTMLElement =>
+    h('div', { class: 'card tile' }, h('span', {}, label), h('b', {}, value), h('small', {}, note));
+  $('tiles').replaceChildren(
+    tile('Saved jobs', total.toLocaleString(), `${starred} starred`),
+    tile('Strong matches', count('green').toLocaleString(), 'Worth applying to'),
+    tile('Companies', db.companies.length.toLocaleString(), `${untyped} without a type`),
+    tile('Spent on AI', `$${stats.totalCostUsd.toFixed(4)}`, `${stats.scored.toLocaleString()} cards scored`));
+
+  $('breakdown').replaceChildren(...(['green', 'orange', 'red', 'grey'] as Colour[]).map((c) => {
+    const pct = total ? Math.round((count(c) / total) * 100) : 0;
+    const fill = h('i', { class: c });
+    fill.style.width = `${pct}%`;
+    return h('div', { class: 'share' },
+      h('div', {}, h('span', {}, COLOUR_WORD[c]), h('b', {}, String(count(c))), h('small', {}, `${pct}%`)),
+      h('div', { class: 'meter' }, fill));
+  }));
+
+  const best = db.jobs.filter((j) => j.colour === 'green')
+    .sort((a, b) => (b.fitScore ?? 0) - (a.fitScore ?? 0) || b.scoredAt - a.scoredAt)
+    .slice(0, 5);
+  $('best').replaceChildren(...(best.length
+    ? best.map((j) => h('div', { class: 'best-row' },
+      h('div', {},
+        h('a', { href: j.url, target: '_blank', rel: 'noreferrer' }, j.title),
+        h('small', {}, [j.company, j.locations.join(', ')].filter(Boolean).join(' · '))),
+      h('span', { class: 'pill num green' }, j.fitScore === null ? '—' : j.fitScore.toFixed(2))))
+    : [h('p', { class: 'empty' }, 'No strong matches saved yet.')]));
 }
 
 // --- jobs -----------------------------------------------------------------
@@ -253,7 +281,7 @@ function jobRow(j: JobRecord): HTMLElement[] {
     coCell,
     h('td', { class: 'loc' }, j.locations.length ? j.locations.join(', ') : '—'),
     h('td', { class: 'num' },
-      h('span', { class: `score ${j.colour}`, title: COLOUR_WORD[j.colour] }, score)),
+      h('span', { class: `pill num ${j.colour}`, title: COLOUR_WORD[j.colour] }, score)),
     h('td', { class: 'when' },
       fmtDate(j.scoredAt),
       j.model ? h('div', { class: 'muted tiny' }, j.model) : null),
@@ -304,7 +332,7 @@ function jobDetail(j: JobRecord): HTMLElement {
   const ta = h('textarea', { rows: '3', placeholder: 'Applied on…, recruiter said…, follow up on…' });
   ta.value = j.notes;
   const saveNotes = h('button', { class: 'primary', type: 'button' }, 'Save notes');
-  const saved = h('span', { class: 'muted', style: 'margin-left:9px;font-size:12px' });
+  const saved = h('span', { class: 'muted', style: 'margin-left:9px' });
   saveNotes.addEventListener('click', async () => {
     await send({ type: 'UPDATE_JOB', jobId: j.jobId, patch: { notes: ta.value } });
     // Keep the panel open and the caret where it was: a full reload here
@@ -332,7 +360,7 @@ function renderJobs(): void {
   empty.textContent = db.jobs.length === 0
     ? db.captureEnabled
       ? 'Nothing saved yet. Scroll a Naukri listing with scoring on and jobs will land here as they are scored.'
-      : 'Nothing saved, and capturing is off. Turn it on above to start recording scored jobs.'
+      : 'Nothing saved, and capturing is off. Turn on “Save new jobs” to start recording scored jobs.'
     : 'No saved job matches these filters.';
 
   $('jobCount').textContent = rows.length === db.jobs.length
@@ -499,7 +527,7 @@ $('analyseBtn').addEventListener('click', async () => {
 
   const out = $('analyseResult');
   if (!r.ok) {
-    out.className = 'msg err';
+    out.className = 'msg err flush';
     out.textContent = r.error ?? 'Could not type the companies.';
   } else {
     const bits = ['Typed ' + r.settled + ' of ' + r.analysed + '.'];
@@ -508,7 +536,7 @@ $('analyseBtn').addEventListener('click', async () => {
     if (r.failed) bits.push(r.failed + ' failed.');
     if (r.noEvidence) bits.push(r.noEvidence + ' skipped — no saved postings to judge from.');
     bits.push('Spent $' + (r.spent ?? 0).toFixed(4) + '.');
-    out.className = 'msg ok';
+    out.className = 'msg ok flush';
     out.textContent = bits.join(' ');
   }
   out.hidden = false;
@@ -616,25 +644,6 @@ $('addCoBtn').addEventListener('click', () => openDialog(null));
 
 // --- toolbar --------------------------------------------------------------
 
-for (const tab of document.querySelectorAll<HTMLButtonElement>('.tab')) {
-  tab.addEventListener('click', () => {
-    for (const t of document.querySelectorAll('.tab')) t.classList.toggle('on', t === tab);
-    const want = tab.dataset['pane'];
-    $('paneJobs').hidden = want !== 'jobs';
-    $('paneCompanies').hidden = want !== 'companies';
-    $('paneSettings').hidden = want !== 'settings';
-    // The note at the foot is about company types; it says nothing on settings.
-    $('disclaimer').hidden = want === 'settings';
-    // Load the settings frame the first time it is asked for, not on every
-    // visit to this page, and keep it loaded so edits in progress survive a
-    // hop to another tab and back.
-    const frame = $<HTMLIFrameElement>('settingsFrame');
-    if (want === 'settings' && !frame.src) {
-      frame.src = chrome.runtime.getURL('options/index.html?embed=1');
-    }
-  });
-}
-
 // A changed filter or sort means a different set of rows, so page 1 is the
 // only page that is certain to exist — and the only one worth looking at.
 for (const id of ['q', 'fColour', 'fType', 'fSort', 'fStar']) {
@@ -695,11 +704,10 @@ $('exportBtn').addEventListener('click', () => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 
-// Settings saved in the framed Settings tab (capturing, above all) are stored
-// by the other document, so pick the change up here rather than showing stale
-// state in the header switch.
+// Settings are edited on another page, and a backup imported there changes the
+// rows too, so an open copy of this page has to follow along.
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && changes['settings']) void load();
+  if (area === 'local' && (changes['settings'] || changes['importedAt'])) void load();
 });
 
 void load();

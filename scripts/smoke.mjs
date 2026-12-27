@@ -59,6 +59,7 @@ await esbuild.build({
   entryPoints: {
     'content/listing': resolve(stage, 'content/listing.ts'),
     'content/detail': resolve(stage, 'content/detail.ts'),
+    'ui/theme': resolve(stage, 'ui/theme.ts'),
   },
 });
 await esbuild.build({
@@ -67,12 +68,19 @@ await esbuild.build({
     'background/worker': resolve(stage, 'background/worker.ts'),
     'options/options': resolve(stage, 'options/options.ts'),
     'popup/popup': resolve(stage, 'popup/popup.ts'),
+    'calibrate/calibrate': resolve(stage, 'calibrate/calibrate.ts'),
+    'manage/manage': resolve(stage, 'manage/manage.ts'),
   },
 });
 
 for (const [from, to] of [
   ['public/manifest.json', 'manifest.json'],
   ['src/content/overlay.css', 'content/overlay.css'],
+  ['src/ui/ui.css', 'ui/ui.css'],
+  ['src/calibrate/index.html', 'calibrate/index.html'],
+  ['src/calibrate/calibrate.css', 'calibrate/calibrate.css'],
+  ['src/manage/index.html', 'manage/index.html'],
+  ['src/manage/manage.css', 'manage/manage.css'],
   ['src/options/index.html', 'options/index.html'],
   ['src/options/options.css', 'options/options.css'],
   ['src/popup/index.html', 'popup/index.html'],

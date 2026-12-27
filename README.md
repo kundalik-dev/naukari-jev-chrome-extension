@@ -34,9 +34,9 @@ npm run dev
 ## Set up
 
 1. Click the extension icon → **Settings** (it also opens on first install).
-2. Paste an **OpenRouter API key**. Use a *dedicated key with a spend limit* — see Security below.
-3. Write your profile in Markdown (there's an **Insert template** button) and click
-   **Parse profile**. It converts to JSON once and caches it; it is not re-parsed per job.
+2. Under **AI model**, paste an **OpenRouter API key** and save. Use a *dedicated key with a spend limit* — see Security below.
+3. Under **Profile**, write your profile in Markdown (there's an **Insert template** button) and click
+   **Save and parse**. It converts to JSON once and caches it; it is not re-parsed per job.
 4. Open any Naukri search, e.g. `naukri.com/sdet-jobs`, and scroll.
 
 ## Reading the colours
@@ -74,8 +74,8 @@ Tier 1 reads only the ~150-character excerpt Naukri puts on the card. That is wh
 The default thresholds are a starting guess. Until you fit them to your own judgement, the
 colours are the model's taste rather than yours.
 
-Calibration is built into the extension. Open the popup and hit **Calibrate thresholds**, or
-go to Settings → Thresholds → **Calibrate**. Three steps on one page.
+Calibration is built into the extension. Open the popup and hit **Calibrate**, or
+choose **Calibrate** in the sidebar. Three steps on one page.
 
 **1. Label.** Every card the extension sees while you scroll is remembered, so the set builds
 itself as you browse — you do not have to capture anything. Triage them: **1** apply,
@@ -114,14 +114,14 @@ Do it once. Re-run it when your profile changes, or when the colours start feeli
 npm run preview:calibrate
 ```
 
-Serves the real page at http://127.0.0.1:8788 with the `chrome.*` APIs stubbed and a corpus of
+Serves the real page at http://127.0.0.1:8788 (only this one, so the other sidebar links lead nowhere) with the `chrome.*` APIs stubbed and a corpus of
 109 real captured cards behind them, so you can iterate on it without reloading the extension.
 It uses the genuine fitter and the genuine card renderer — only the transport is faked.
 
 ## Saved jobs & companies
 
 Every job it scores can be kept, so the browsing itself leaves you a record instead of a blur.
-Open it from the popup (**Saved jobs & companies**) or Settings § 5.
+Open it from the popup (**Open dashboard**), then **Jobs** or **Companies** in the sidebar.
 
 **Jobs.** One row per scored job: the score and the colour, the reasoning behind it, the card's
 own facts, and the deep analysis if you ran one. Filter by colour, by company type, by starred,
@@ -172,14 +172,38 @@ what lets an unreadable company stay `unknown` instead of being guessed at.
 Capture is a setting, not a given:
 
 - **Capture scored jobs and companies** — off means nothing new is written. What is already saved
-  stays, and stays editable. Toggle it in Settings § 5 or from the page header.
+  stays, and stays editable. Toggle it under **Saved data**, or on the Jobs page.
 - **Also capture HR email and phone** — the part that collects personal contact details, so it can
   be declined on its own.
 
 Contacts are only ever read out of what the posting itself publishes, and nothing is looked up
 anywhere else. A card carries ~150 characters, so in practice most contacts appear only after a
-deep dive, which reads the full description. Everything stays in this browser profile; **Export
-JSON** is the only way any of it leaves.
+deep dive, which reads the full description. Everything stays in this browser profile; the export
+buttons are the only way any of it leaves.
+
+## Finding your way around
+
+Every page shares one sidebar: **Overview, Jobs, Companies, Calibrate**, then the settings:
+**Profile, AI model, Scoring, Saved data, Backup**. Your name at the bottom comes from the first
+`# heading` of your profile. The button at the top right switches light and dark; until you use
+it, the pages follow your system. The shared layout and colours live in [`src/ui`](src/ui).
+
+## Backup and restore
+
+**Backup** in the sidebar exports everything to one JSON file: settings, profile, counters, saved jobs,
+companies, calibration cards and labels, and cached scores. The file is not encrypted. The API key
+is left out unless you tick **Include my OpenRouter API key**.
+
+Importing checks the file first and shows what it holds, then offers:
+
+- **Merge** — adds to what is here. The newest score wins, notes and stars from both sides are
+  kept, and a company type set by hand beats a guessed one. Your settings stay, unless this
+  browser has no profile yet.
+- **Replace** — each section in the file overwrites the one here. An API key already saved is kept
+  if the file has none.
+
+The database changes all at once or not at all, so a failed write leaves it as it was. The
+smaller **Export JSON** file from the Saved jobs page (jobs and companies only) can be imported too.
 
 ## Commands
 
@@ -191,7 +215,7 @@ npm run check
 | --- | --- |
 | `npm run build` | Build to `dist/` |
 | `npm run dev` | Build and watch |
-| `npm test` | 77 unit tests, run straight off the TypeScript source |
+| `npm test` | Unit tests, run straight off the TypeScript source |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run check` | Typecheck then test |
 | `npm run verify:build` | Build the selector health check (see below) |
@@ -217,7 +241,7 @@ build hash (`styles_JDC__dang-inner-html__h0K4t`) — match the stable middle se
 ## Security
 
 - The saved jobs and companies live in this browser profile's IndexedDB and are sent nowhere.
-  Capture is off-switchable, and contact capture separately so, in Settings § 5.
+  Capture is off-switchable, and contact capture separately so, under **Saved data**.
 - The API key is read **only** in the service worker. Content scripts share an execution origin
   with naukri.com's own page scripts, so they never hold it.
 - It is stored in `chrome.storage.local`: readable by anyone with access to this Chrome profile
