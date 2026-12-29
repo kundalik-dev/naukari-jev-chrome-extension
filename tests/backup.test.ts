@@ -67,6 +67,7 @@ const stores: BackupStores = {
     },
   }],
   analyses: [{ key: '1:v', analysis }],
+  applied: [{ jobId: '1', status: 'applied', via: 'naukri', at: 7 }],
 };
 const file = (over: Record<string, unknown> = {}) => JSON.stringify({
   ...buildBackup({ settings, stats, stores }, { includeApiKey: true }), ...over,
@@ -138,4 +139,13 @@ test('settings: replacing from a file without a key keeps the key already here',
   const p = parseBackup(JSON.stringify(
     buildBackup({ settings, stats, stores }, { includeApiKey: false })));
   assert.equal(settingsAfterImport({ ...settings, apiKey: 'here' }, p, 'replace')?.apiKey, 'here');
+});
+
+test('relative links from recommended jobs are repaired, not dropped', () => {
+  const p = parseBackup(file({
+    stores: { jobs: [job({ url: '/job-listings-x-1' }), job({ jobId: '2', url: '' })] },
+  }));
+  assert.deepEqual(p.stores.jobs?.map((j) => j.url),
+    ['https://www.naukri.com/job-listings-x-1', '']);
+  assert.equal(p.skipped, 0);
 });

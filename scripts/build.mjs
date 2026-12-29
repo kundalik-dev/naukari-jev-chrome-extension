@@ -12,6 +12,7 @@ const watch = process.argv.includes('--watch');
 const classic = {
   'content/listing': 'src/content/listing.ts',
   'content/detail': 'src/content/detail.ts',
+  'content/applied': 'src/content/applied.ts',
   // Blocking <head> script on every extension page; see the file for why.
   'ui/theme': 'src/ui/theme.ts',
 };

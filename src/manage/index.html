@@ -22,7 +22,11 @@
         <h2>Overview</h2>
         <p>What has been scored and saved in this browser.</p>
       </div>
+      <div class="actions">
+      <span id="updated" class="updated"></span>
+      <button id="refreshBtn" type="button">Refresh</button>
       <a class="btn primary" href="https://www.naukri.com/mnjuser/recommendedjobs" target="_blank" rel="noreferrer">Open Naukri</a>
+      </div>
     </div>
     <div id="setup" class="msg warn flush" hidden></div>
     <div id="tiles" class="tiles"></div>
@@ -45,8 +49,9 @@
     <div class="page-head">
       <div>
         <h2>Jobs</h2>
-        <p>Every job that has been scored, with its reasoning, your notes and any contact the
-          posting printed.</p>
+        <p>Every job that has been scored, with your notes and whether you applied. To bring in
+          earlier applications, look through your
+          <a href="https://www.naukri.com/myapply/historypage" target="_blank" rel="noreferrer">Naukri application status</a> page.</p>
       </div>
       <div class="actions">
         <label class="check"><input id="captureEnabled" class="switch" type="checkbox" role="switch"> Save new jobs</label>
@@ -65,6 +70,14 @@
         <option value="red">Red — poor</option>
         <option value="grey">Grey — unsure</option>
       </select>
+      <select id="fScore" aria-label="Minimum score">
+        <option value="">Any score</option>
+        <option value="2.5">2.5 and above</option>
+        <option value="2">2.0 and above</option>
+        <option value="1.5">1.5 and above</option>
+        <option value="1">1.0 and above</option>
+        <option value="0.5">0.5 and above</option>
+      </select>
       <select id="fType" aria-label="Company type">
         <option value="">Any company type</option>
         <option value="product">Product</option>
@@ -77,6 +90,12 @@
         <option value="fitScore">Best fit first</option>
         <option value="company">Company A–Z</option>
         <option value="title">Title A–Z</option>
+      </select>
+      <select id="fApplied" aria-label="Applied">
+        <option value="">Applied or not</option>
+        <option value="no">Not applied</option>
+        <option value="yes">Applied</option>
+        <option value="ask">Did you apply?</option>
       </select>
       <label class="check"><input id="fStar" type="checkbox"> Starred only</label>
     </div>

@@ -1,3 +1,9 @@
+/* When the figures were last read; they also update by themselves. */
+.updated { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.grid .acts .btn { padding: 6px 10px; margin-right: 4px; font-size: 12.5px; }
+
+.grid .acts .star { font-size: 16px; line-height: .8; }
+
 /* --- overview --- */
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; margin-bottom: 16px; }
 .tile { margin: 0; padding: 16px 18px; }
@@ -48,10 +54,10 @@
 .jtitle { font-weight: 600; line-height: 1.4; }
 .jtitle a { color: inherit; text-decoration: none; }
 .jtitle a:hover { text-decoration: underline; }
-.jtitle .pill { margin-left: 6px; padding: 0 6px; }
+.applied { display: flex; align-items: center; gap: 2px; margin-top: 5px; }
 .jmeta { margin-top: 2px; font-size: 12.5px; }
 /* One line in the row; the detail panel has it whole. */
-.jreason { max-width: 44ch; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12.5px; }
+.jreason { max-width: 32ch; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12.5px; }
 
 /* Detail panel: its own row, spanning every column. */
 .jdetail-row td { background: var(--subtle); padding: 14px 18px 18px 38px; }

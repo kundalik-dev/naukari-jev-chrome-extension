@@ -1,3 +1,5 @@
+import { naukriUrl } from '../shared/url.ts';
+import { sentAt, type AppliedRecord } from '../shared/applied.ts';
 import type { JobCard, JobDetail, Range } from '../shared/types.ts';
 
 // ---------------------------------------------------------------------------
@@ -76,6 +78,20 @@ export const DETAIL_SEL = {
   keySkills: '[class*="key-skill"] a, [class*="key-skill"] span',
   otherDetails: '[class*="other-details"]',
   detailRow: '[class*="details"]',
+} as const;
+
+/** Applying. The ids and plain class names here carry no build hash. */
+export const APPLY_SEL = {
+  /** Shown in place of the Apply button once you have applied. */
+  applied: '#already-applied',
+  onNaukri: '#apply-button',
+  onCompanySite: '#company-site-button',
+  /** Recommended jobs: tick up to five cards, then one Apply for all of them. */
+  bulkButton: '.multi-apply-button',
+  bulkTick: 'input.tuple-check-input:checked',
+  /** The application status page. */
+  historyRow: '.jdTupleContainer',
+  historyStatus: '.apply-status',
 } as const;
 
 const WORK_MODES = ['Remote', 'Hybrid', 'On-site', 'Onsite', 'Work from office'] as const;
@@ -213,7 +229,7 @@ export function extractCard(el: Element): JobCard {
   return {
     jobId,
     title: titleEl?.getAttribute('title')?.trim() || txt(el, S.title) || '',
-    url: linkEl?.getAttribute('href') ?? '',
+    url: naukriUrl(linkEl?.getAttribute('href')),
     company,
     // "Posted by Careernet" -> "Careernet"
     postedBy,
@@ -237,6 +253,29 @@ export function extractCard(el: Element): JobCard {
 export function jobIdFromUrl(url: string): string | null {
   const m = url.match(/-(\d{6,})(?:\?|#|$)/);
   return m?.[1] ?? null;
+}
+
+// --- application status page ----------------------------------------------
+
+/**
+ * The jobs listed on Naukri's application status page. A row has no job link,
+ * but its interview-prep links carry the job id. Rows from "Applies on
+ * External Site" have no status: Naukri knows you went there, not that you
+ * finished, so those are clicks.
+ */
+export function readHistory(root: ParentNode, now: number): AppliedRecord[] {
+  const out: AppliedRecord[] = [];
+  for (const row of root.querySelectorAll(APPLY_SEL.historyRow)) {
+    const jobId = [...row.querySelectorAll('a[href]')]
+      .map((a) => /[?&](?:jobId|flowId)=(\d{6,})/.exec(a.getAttribute('href') ?? '')?.[1])
+      .find(Boolean);
+    if (!jobId) continue;
+    const status = (row.querySelector(APPLY_SEL.historyStatus)?.textContent ?? '').trim();
+    out.push(status
+      ? { jobId, status: 'applied', via: 'naukri', at: sentAt(status, now) }
+      : { jobId, status: 'clicked', via: 'company', at: 0 });
+  }
+  return out;
 }
 
 // --- detail extraction ----------------------------------------------------

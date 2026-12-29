@@ -59,6 +59,7 @@ await esbuild.build({
   entryPoints: {
     'content/listing': resolve(stage, 'content/listing.ts'),
     'content/detail': resolve(stage, 'content/detail.ts'),
+    'content/applied': resolve(stage, 'content/applied.ts'),
     'ui/theme': resolve(stage, 'ui/theme.ts'),
   },
 });

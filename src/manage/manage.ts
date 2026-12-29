@@ -1,8 +1,9 @@
 import {
   COMPANY_TYPE_LABEL, companyKey, formatPhone, isPendingAnalysis,
-  type CompanyRecord, type CompanyType, type JobRecord,
+  type CompanyRecord, type CompanyType,
 } from '../shared/db.ts';
 import type { Colour, DbSnapshot, Settings, Stats } from '../shared/types.ts';
+import { onDbChange } from '../shared/live.ts';
 import { $, h } from '../ui/dom.ts';
 import { mountShell } from '../ui/shell.ts';
 
@@ -24,10 +25,13 @@ let db: DbSnapshot = {
   jobs: [], companies: [], captureEnabled: true, captureContacts: true,
   hasKey: false, avgCallUsd: 0,
 };
+type JobRow = DbSnapshot['jobs'][number];
 /** Company lookup by key, so a job row can show its company's type. */
 let byKey = new Map<string, CompanyRecord>();
 /** jobIds whose detail panel is open. Survives a re-render. */
 const expanded = new Set<string>();
+/** Notes typed but not saved yet, so a redraw cannot throw them away. */
+const drafts = new Map<string, string>();
 
 // --- pagination -----------------------------------------------------------
 
@@ -118,7 +122,46 @@ async function load(): Promise<void> {
   renderCompanies();
   renderAnalyse();
   await renderOverview();
+  $('updated').textContent = `Updated ${new Date().toLocaleTimeString()}`;
 }
+
+// --- staying current ------------------------------------------------------
+
+/** How often a burst of newly scored cards may redraw the page. */
+const LIVE_MS = 1000;
+let liveTimer: number | undefined;
+let stale = false;
+
+/** Redrawing would close an open list, drop the caret, or change a dialog's row. */
+function midEdit(): boolean {
+  return $<HTMLDialogElement>('coDlg').open
+    || Boolean(document.activeElement?.closest('tbody textarea, tbody select, .pager select'));
+}
+
+/**
+ * Something changed: redraw soon. Changes during the wait share one redraw. A
+ * page being edited tries again each second; a hidden one waits to be shown.
+ */
+function changed(): void {
+  stale = true;
+  if (liveTimer !== undefined || document.hidden) return;
+  liveTimer = setTimeout(() => {
+    liveTimer = undefined;
+    if (!stale || document.hidden) return;
+    if (midEdit()) { changed(); return; }
+    stale = false;
+    void load();
+  }, LIVE_MS) as unknown as number;
+}
+
+onDbChange(changed);
+document.addEventListener('visibilitychange', () => { if (stale) changed(); });
+
+$('refreshBtn').addEventListener('click', async () => {
+  const btn = $<HTMLButtonElement>('refreshBtn');
+  btn.disabled = true;
+  try { await load(); } finally { btn.disabled = false; }
+});
 
 // --- overview -------------------------------------------------------------
 
@@ -148,7 +191,8 @@ async function renderOverview(): Promise<void> {
     h('div', { class: 'card tile' }, h('span', {}, label), h('b', {}, value), h('small', {}, note));
   $('tiles').replaceChildren(
     tile('Saved jobs', total.toLocaleString(), `${starred} starred`),
-    tile('Strong matches', count('green').toLocaleString(), 'Worth applying to'),
+    tile('Strong matches', count('green').toLocaleString(),
+      `${db.jobs.filter((j) => j.colour === 'green' && appliedState(j) === 'yes').length} applied to`),
     tile('Companies', db.companies.length.toLocaleString(), `${untyped} without a type`),
     tile('Spent on AI', `$${stats.totalCostUsd.toFixed(4)}`, `${stats.scored.toLocaleString()} cards scored`));
 
@@ -167,7 +211,7 @@ async function renderOverview(): Promise<void> {
   $('best').replaceChildren(...(best.length
     ? best.map((j) => h('div', { class: 'best-row' },
       h('div', {},
-        h('a', { href: j.url, target: '_blank', rel: 'noreferrer' }, j.title),
+        h('a', { href: j.url || undefined, target: '_blank', rel: 'noreferrer' }, j.title),
         h('small', {}, [j.company, j.locations.join(', ')].filter(Boolean).join(' · '))),
       h('span', { class: 'pill num green' }, j.fitScore === null ? '—' : j.fitScore.toFixed(2))))
     : [h('p', { class: 'empty' }, 'No strong matches saved yet.')]));
@@ -175,21 +219,30 @@ async function renderOverview(): Promise<void> {
 
 // --- jobs -----------------------------------------------------------------
 
-function jobType(j: JobRecord): CompanyType {
+function jobType(j: JobRow): CompanyType {
   return byKey.get(j.companyKey)?.type ?? 'unknown';
 }
 
-function filteredJobs(): JobRecord[] {
+function appliedState(j: JobRow): 'yes' | 'ask' | 'no' {
+  return !j.applied ? 'no' : j.applied.status === 'applied' ? 'yes' : 'ask';
+}
+
+function filteredJobs(): JobRow[] {
   const q = $<HTMLInputElement>('q').value.trim().toLowerCase();
   const colour = $<HTMLSelectElement>('fColour').value;
   const type = $<HTMLSelectElement>('fType').value;
+  const minScore = Number($<HTMLSelectElement>('fScore').value);
+  const applied = $<HTMLSelectElement>('fApplied').value;
   const starOnly = $<HTMLInputElement>('fStar').checked;
   const sort = $<HTMLSelectElement>('fSort').value;
 
   let out = db.jobs.filter((j) => {
     if (colour && j.colour !== colour) return false;
+    // A job with no score cannot be said to reach any minimum.
+    if (minScore && (j.fitScore === null || j.fitScore < minScore)) return false;
     if (type && jobType(j) !== type) return false;
     if (starOnly && !j.starred) return false;
+    if (applied && applied !== appliedState(j)) return false;
     if (!q) return true;
     const hay = [j.title, j.company, j.postedBy ?? '', j.notes, j.locations.join(' '),
       j.skillTags.join(' '), j.hrEmails.join(' '), j.phones.join(' ')].join(' ').toLowerCase();
@@ -224,7 +277,7 @@ function contactLine(emails: string[], phones: string[]): HTMLElement | null {
  * A job as a table row, plus a second row carrying its detail panel when it is
  * expanded. Two rows rather than a nested table, so the columns stay aligned.
  */
-function jobRow(j: JobRecord): HTMLElement[] {
+function jobRow(j: JobRow): HTMLElement[] {
   const type = jobType(j);
   const score = j.fitScore === null ? '—' : j.fitScore.toFixed(2);
   const open = expanded.has(j.jobId);
@@ -251,8 +304,7 @@ function jobRow(j: JobRecord): HTMLElement[] {
 
   const jobCell = h('td', {},
     h('div', { class: 'jtitle' },
-      h('a', { href: j.url, target: '_blank', rel: 'noreferrer' }, j.title),
-      j.starred ? h('span', { class: 'pill star' }, '★') : null),
+      h('a', { href: j.url || undefined, target: '_blank', rel: 'noreferrer' }, j.title)),
     meta.length ? h('div', { class: 'jmeta' }, meta.join(' · ')) : null,
     // Clamped to one line here; the whole of it is in the detail panel.
     j.reason ? h('div', { class: 'jreason', title: j.reason }, j.reason) : null);
@@ -261,7 +313,9 @@ function jobRow(j: JobRecord): HTMLElement[] {
     h('div', { class: 'coname' }, j.company),
     h('div', { class: 'cotype' }, h('span', { class: `pill ${type}` }, COMPANY_TYPE_LABEL[type])));
 
-  const starBtn = h('button', { class: 'link', type: 'button' }, j.starred ? 'Unstar' : 'Star');
+  const starLabel = `${j.starred ? 'Unstar' : 'Star'} ${j.title}`;
+  const starBtn = h('button', { class: 'link star', type: 'button', title: starLabel, 'aria-label': starLabel },
+    j.starred ? '★' : '☆');
   starBtn.addEventListener('click', async () => {
     await send({ type: 'UPDATE_JOB', jobId: j.jobId, patch: { starred: !j.starred } });
     await load();
@@ -275,6 +329,27 @@ function jobRow(j: JobRecord): HTMLElement[] {
     await load();
   });
 
+  const answer = (label: string, yes: boolean, name: string): HTMLElement => {
+    const b = h('button', { class: 'link', type: 'button', 'aria-label': `${name}: ${j.title}` }, label);
+    b.addEventListener('click', async () => {
+      await send({ type: 'SET_APPLIED', jobId: j.jobId, applied: yes });
+      await load();
+    });
+    return b;
+  };
+  const state = appliedState(j);
+  if (state === 'yes') {
+    jobCell.append(h('div', { class: 'applied' },
+      h('span', { class: 'pill green' }, `✓ Applied${j.applied!.at ? ` ${fmtDate(j.applied!.at)}` : ''}`),
+      j.applied!.via === 'manual' ? answer('Undo', false, 'Not applied') : null));
+  } else if (state === 'ask') {
+    // A click is not an application, so ask instead of assuming.
+    jobCell.append(h('div', { class: 'applied' },
+      h('span', { class: 'pill orange', title: 'You pressed Apply, but Naukri has not confirmed it here.' },
+        j.applied!.via === 'company' ? 'Applied on company site?' : 'Did you apply?'),
+      answer('Yes', true, 'I applied'), answer('No', false, 'I did not apply')));
+  }
+
   const tr = h('tr', { class: `jrow ${j.colour}` },
     h('td', { class: 'tog' }, tog),
     jobCell,
@@ -285,13 +360,19 @@ function jobRow(j: JobRecord): HTMLElement[] {
     h('td', { class: 'when' },
       fmtDate(j.scoredAt),
       j.model ? h('div', { class: 'muted tiny' }, j.model) : null),
-    h('td', { class: 'acts' }, starBtn, delBtn));
+    h('td', { class: 'acts' },
+      j.url ? h('a', {
+        class: 'btn', href: j.url, target: '_blank', rel: 'noreferrer',
+        title: 'Open this job on Naukri', 'aria-label': `Open ${j.title} on Naukri`,
+      }, 'Open ↗') : null,
+      starBtn, delBtn,
+      state === 'no' ? h('div', {}, answer('Mark applied', true, 'Mark applied')) : null));
 
   if (!open) return [tr];
   return [tr, h('tr', { class: 'jdetail-row' }, h('td', { colspan: '7' }, jobDetail(j)))];
 }
 
-function jobDetail(j: JobRecord): HTMLElement {
+function jobDetail(j: JobRow): HTMLElement {
   const box = h('div', { class: 'jdetail' });
 
   // The row clamps the reason to one line, so this is where it is read in full.
@@ -330,11 +411,13 @@ function jobDetail(j: JobRecord): HTMLElement {
 
   box.append(h('h4', {}, 'Your notes'));
   const ta = h('textarea', { rows: '3', placeholder: 'Applied on…, recruiter said…, follow up on…' });
-  ta.value = j.notes;
+  ta.value = drafts.get(j.jobId) ?? j.notes;
+  ta.addEventListener('input', () => drafts.set(j.jobId, ta.value));
   const saveNotes = h('button', { class: 'primary', type: 'button' }, 'Save notes');
   const saved = h('span', { class: 'muted', style: 'margin-left:9px' });
   saveNotes.addEventListener('click', async () => {
     await send({ type: 'UPDATE_JOB', jobId: j.jobId, patch: { notes: ta.value } });
+    drafts.delete(j.jobId);
     // Keep the panel open and the caret where it was: a full reload here
     // would throw away what the user is in the middle of typing elsewhere.
     const row = db.jobs.find((x) => x.jobId === j.jobId);
@@ -646,7 +729,7 @@ $('addCoBtn').addEventListener('click', () => openDialog(null));
 
 // A changed filter or sort means a different set of rows, so page 1 is the
 // only page that is certain to exist — and the only one worth looking at.
-for (const id of ['q', 'fColour', 'fType', 'fSort', 'fStar']) {
+for (const id of ['q', 'fColour', 'fScore', 'fType', 'fApplied', 'fSort', 'fStar']) {
   $(id).addEventListener('input', () => { pagers.jobs.page = 0; renderJobs(); });
 }
 for (const id of ['cq', 'cType']) {
@@ -662,7 +745,7 @@ $<HTMLInputElement>('captureEnabled').addEventListener('change', async (e) => {
 
 $('clearJobs').addEventListener('click', async () => {
   if (!db.jobs.length) return;
-  if (!confirm(`Delete all ${db.jobs.length} saved jobs? Your notes and stars go with them. Companies stay.`)) return;
+  if (!confirm(`Delete all ${db.jobs.length} saved jobs? Your notes, stars and applied marks go with them. Companies stay.`)) return;
   await send({ type: 'CLEAR_DB', what: 'jobs' });
   expanded.clear();
   await load();
@@ -707,7 +790,10 @@ $('exportBtn').addEventListener('click', () => {
 // Settings are edited on another page, and a backup imported there changes the
 // rows too, so an open copy of this page has to follow along.
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && (changes['settings'] || changes['importedAt'])) void load();
+  if (area !== 'local') return;
+  if (changes['settings'] || changes['importedAt']) void load();
+  // Counters move on every scored card, even with saving switched off.
+  else if (changes['stats']) changed();
 });
 
 void load();

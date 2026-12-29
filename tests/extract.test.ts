@@ -222,7 +222,8 @@ test('extracts a recommended-jobs card in full', () => {
   // The company name must not swallow the rating and review count that sit
   // beside it in the same wrapper.
   assert.doesNotMatch(c.company, /rating|reviews/i);
-  assert.match(c.url, /^(https?:)?\/\//.test(c.url) ? /./ : /^\/job-listings-/);
+  // The card's own href is site-relative; saved as-is it would not open elsewhere.
+  assert.match(c.url, /^https:\/\/www\.naukri\.com\/job-listings-/);
   assert.ok(c.experienceText, 'experience missing');
   assert.ok(c.locations.length > 0, 'locations missing');
   assert.ok(c.skillTags.length > 0, 'skill tags missing');

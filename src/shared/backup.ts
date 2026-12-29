@@ -7,12 +7,14 @@
 // rebuilt field by field here. Rows that cannot be are dropped and counted.
 // ---------------------------------------------------------------------------
 
+import { mergeApplied, type AppliedRecord } from './applied.ts';
 import type { Label } from './calibrate.ts';
 import { mergeList, type CompanyRecord, type JobRecord } from './db.ts';
 import {
   DEFAULT_SETTINGS, type DeepAnalysis, type JevAnswer, type JobCard, type Profile,
   type Range, type Settings, type Stats, type Verdict,
 } from './types.ts';
+import { naukriUrl } from './url.ts';
 
 export const BACKUP_FORMAT = 'naukri-fit-backup';
 export const BACKUP_VERSION = 1;
@@ -29,10 +31,11 @@ export interface BackupStores {
   }[];
   verdicts: { key: string; verdict: Verdict; scoredAt: number }[];
   analyses: { key: string; analysis: DeepAnalysis }[];
+  applied: AppliedRecord[];
 }
 export type StoreName = keyof BackupStores;
 export const STORE_NAMES: StoreName[] =
-  ['jobs', 'companies', 'cards', 'labels', 'answers', 'verdicts', 'analyses'];
+  ['jobs', 'companies', 'cards', 'labels', 'answers', 'verdicts', 'analyses', 'applied'];
 
 export interface BackupFile {
   format: typeof BACKUP_FORMAT;
@@ -91,14 +94,10 @@ const COLOURS = ['green', 'orange', 'red', 'grey'] as const;
 const LABELS = ['green', 'orange', 'red'] as const;
 const SENIORITY = ['under', 'match', 'over'] as const;
 
-/** Links are clickable on our own pages, so only ever let http(s) through. */
+/** A usable link, '' for a row that never had one, or null for an unsafe one. */
 function webUrl(v: unknown): string | null {
-  try {
-    const u = new URL(str(v));
-    return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : null;
-  } catch {
-    return null;
-  }
+  const raw = str(v).trim();
+  return raw ? naukriUrl(raw) || null : '';
 }
 
 function range(v: unknown): Range | null {
@@ -128,7 +127,7 @@ function readJob(v: unknown): JobRecord | null {
   if (!isObj(v)) return null;
   const url = webUrl(v['url']);
   const colour = oneOf(v['colour'], COLOURS);
-  if (!str(v['jobId']) || !str(v['title']) || !url || !colour) return null;
+  if (!str(v['jobId']) || !str(v['title']) || url === null || !colour) return null;
   return {
     jobId: str(v['jobId']), title: str(v['title']), url,
     company: str(v['company']), companyKey: str(v['companyKey']),
@@ -162,7 +161,7 @@ function readCompany(v: unknown): CompanyRecord | null {
 function readCard(v: unknown): BackupStores['cards'][number] | null {
   if (!isObj(v)) return null;
   const url = webUrl(v['url']);
-  if (!str(v['jobId']) || !str(v['title']) || !url) return null;
+  if (!str(v['jobId']) || !str(v['title']) || url === null) return null;
   return {
     jobId: str(v['jobId']), title: str(v['title']), url, company: str(v['company']),
     postedBy: strN(v['postedBy']), companyRating: numN(v['companyRating']),
@@ -240,9 +239,17 @@ function readAnalysisRow(v: unknown): BackupStores['analyses'][number] | null {
   return analysis ? { key: str(v['key']), analysis } : null;
 }
 
+function readApplied(v: unknown): AppliedRecord | null {
+  if (!isObj(v) || !str(v['jobId'])) return null;
+  const status = oneOf(v['status'], ['applied', 'clicked', 'dismissed'] as const);
+  const via = oneOf(v['via'], ['naukri', 'company', 'manual'] as const);
+  return status && via ? { jobId: str(v['jobId']), status, via, at: num(v['at']) } : null;
+}
+
 const READERS: { [K in StoreName]: (v: unknown) => BackupStores[K][number] | null } = {
   jobs: readJob, companies: readCompany, cards: readCard, labels: readLabel,
   answers: readAnswers, verdicts: readVerdict, analyses: readAnalysisRow,
+  applied: readApplied,
 };
 
 function readProfile(v: unknown): Profile | null {
@@ -417,6 +424,7 @@ export const MERGERS: {
   answers: (a) => a,
   verdicts: (a, b) => (b.scoredAt > a.scoredAt ? b : a),
   analyses: (a, b) => (b.analysis.analysedAt > a.analysis.analysedAt ? b : a),
+  applied: mergeApplied,
 };
 
 /**

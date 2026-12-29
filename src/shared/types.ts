@@ -4,6 +4,7 @@
 // and replaying them is both off-limits and brittle. See PLAN.md §1.2.
 // ---------------------------------------------------------------------------
 
+import type { AppliedRecord } from './applied.ts';
 import type { CompanyRecord, JobRecord } from './db.ts';
 
 export type Range = { min: number | null; max: number | null };
@@ -234,6 +235,11 @@ export type Msg =
   | { type: 'GET_DB' }
   | { type: 'UPDATE_JOB'; jobId: string; patch: Partial<Pick<JobRecord, 'notes' | 'starred' | 'hrEmails' | 'phones'>> }
   | { type: 'DELETE_JOB'; jobId: string }
+  /** Evidence seen on Naukri; merged with what is known. */
+  | { type: 'APPLIED_SEEN'; records: AppliedRecord[] }
+  /** The user's own answer; always wins. */
+  | { type: 'SET_APPLIED'; jobId: string; applied: boolean }
+  | { type: 'GET_APPLIED_IDS' }
   | { type: 'UPSERT_COMPANY'; company: Partial<CompanyRecord> & { name: string } }
   | { type: 'DELETE_COMPANY'; key: string }
   | { type: 'CLEAR_DB'; what: 'jobs' | 'companies' | 'all' }
@@ -251,7 +257,7 @@ export type MsgResult<T extends Msg['type']> =
 
 /** Everything the Saved jobs page needs, in one round trip. */
 export interface DbSnapshot {
-  jobs: JobRecord[];
+  jobs: (JobRecord & { applied: AppliedRecord | null })[];
   companies: CompanyRecord[];
   captureEnabled: boolean;
   captureContacts: boolean;

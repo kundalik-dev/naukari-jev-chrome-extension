@@ -2,6 +2,7 @@ import {
   DEFAULT_SETTINGS, type Colour, type DeepAnalysis, type JevAnswer, type JobCard,
   type Settings, type Stats, type Verdict,
 } from '../shared/types.ts';
+import { mergeApplied, type AppliedRecord } from '../shared/applied.ts';
 import type { Label } from '../shared/calibrate.ts';
 import {
   companyKey, inferCompanyType, mergeList,
@@ -19,7 +20,7 @@ import {
 // ---------------------------------------------------------------------------
 
 const DB_NAME = 'naukri-jev';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const VERDICTS = 'verdicts';
 const ANALYSES = 'analyses';
 /** Every card the extension has seen, so calibration has a corpus to label. */
@@ -31,6 +32,11 @@ const LABELS = 'labels';
 const JOBS = 'jobs';
 /** One row per company, keyed by the normalised name so it stays unique. */
 const COMPANIES = 'companies';
+/**
+ * Jobs applied to. Its own store rather than a field on the job row, because
+ * an application can be seen before the job has ever been scored.
+ */
+const APPLIED = 'applied';
 
 /** Verdicts older than this are re-scored: listings get edited and filled. */
 export const TTL_MS = 14 * 24 * 60 * 60 * 1000;
@@ -61,6 +67,9 @@ function openDb(): Promise<IDBDatabase> {
         const s = db.createObjectStore(JOBS, { keyPath: 'jobId' });
         s.createIndex('scoredAt', 'scoredAt');
         s.createIndex('companyKey', 'companyKey');
+      }
+      if (!db.objectStoreNames.contains(APPLIED)) {
+        db.createObjectStore(APPLIED, { keyPath: 'jobId' });
       }
       if (!db.objectStoreNames.contains(COMPANIES)) {
         db.createObjectStore(COMPANIES, { keyPath: 'key' }).createIndex('name', 'name');
@@ -255,6 +264,35 @@ export async function patchJob(jobId: string, patch: Partial<JobRecord>): Promis
 
 export async function deleteJob(jobId: string): Promise<void> {
   await tx(JOBS, 'readwrite', (s) => s.delete(jobId)).catch(() => {});
+  await tx(APPLIED, 'readwrite', (s) => s.delete(jobId)).catch(() => {});
+}
+
+// --- applications ---------------------------------------------------------
+
+export const getApplied = () => all<AppliedRecord>(APPLIED);
+
+/** Merge evidence in. Read and write share a transaction, so two pages reporting at once cannot undo each other. */
+export async function addApplied(records: AppliedRecord[]): Promise<boolean> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    let changed = false;
+    const t = db.transaction(APPLIED, 'readwrite');
+    const store = t.objectStore(APPLIED);
+    for (const r of records) {
+      const req = store.get(r.jobId);
+      req.onsuccess = () => {
+        const prev = req.result as AppliedRecord | undefined;
+        const next = mergeApplied(prev, r);
+        if (next !== prev) { changed = true; store.put(next); }
+      };
+    }
+    t.oncomplete = () => resolve(changed);
+    t.onabort = () => reject(t.error);
+  });
+}
+
+export async function setApplied(record: AppliedRecord): Promise<void> {
+  await tx(APPLIED, 'readwrite', (s) => s.put(record));
 }
 
 // --- companies ------------------------------------------------------------
@@ -389,7 +427,7 @@ export async function refreshCompanyCounts(): Promise<CompanyRecord[]> {
 }
 
 export async function clearDb(what: 'jobs' | 'companies' | 'all'): Promise<void> {
-  const stores = what === 'all' ? [JOBS, COMPANIES] : what === 'jobs' ? [JOBS] : [COMPANIES];
+  const stores = what === 'all' ? [JOBS, APPLIED, COMPANIES] : what === 'jobs' ? [JOBS, APPLIED] : [COMPANIES];
   for (const store of stores) {
     await tx(store, 'readwrite', (s) => s.clear()).catch(() => {});
   }
@@ -465,7 +503,7 @@ export async function resetStats(): Promise<void> {
 
 const STORE_OF: Record<StoreName, string> = {
   jobs: JOBS, companies: COMPANIES, cards: CARDS, labels: LABELS,
-  answers: ANSWERS, verdicts: VERDICTS, analyses: ANALYSES,
+  answers: ANSWERS, verdicts: VERDICTS, analyses: ANALYSES, applied: APPLIED,
 };
 
 /** Every row of every store, read in one transaction so they agree. */

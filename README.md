@@ -124,9 +124,23 @@ Every job it scores can be kept, so the browsing itself leaves you a record inst
 Open it from the popup (**Open dashboard**), then **Jobs** or **Companies** in the sidebar.
 
 **Jobs.** One row per scored job: the score and the colour, the reasoning behind it, the card's
-own facts, and the deep analysis if you ran one. Filter by colour, by company type, by starred,
+own facts, and the deep analysis if you ran one. Filter by colour, by minimum score, by company type, by starred,
 or search across titles, skills, notes and contacts. Each row takes your own notes and a star,
 and neither is ever overwritten by a re-score.
+
+The dashboard updates by itself as cards are scored, and **Refresh** on Overview re-reads it on demand.
+**Open ↗** on a row opens the job on Naukri; a job the employer has closed may no longer be there.
+
+**Applied.** Each job shows whether you applied, and so does its badge on Naukri. It is worked out
+from what Naukri shows you; the extension never presses Apply.
+
+| What happened | What is recorded |
+| --- | --- |
+| Naukri shows **Applied** on the job page | Applied |
+| The job is on your **Job application status** page | Applied, for the entries you look through |
+| You pressed Apply, one job or in bulk | *Did you apply?* until Naukri confirms it or you answer |
+| You went to the company's own site | *Applied on company site?* Only you know, so it asks |
+| You press **Mark applied** | Applied |
 
 **Companies.** One row per company, unique by name — `Infosys`, `Infosys Ltd` and
 `INFOSYS PRIVATE LIMITED` are one row, not three. Each carries:

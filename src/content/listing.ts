@@ -1,5 +1,6 @@
 import type { Colour, DeepAnalysis, JobCard, Settings, Verdict } from '../shared/types.ts';
-import { ANY_CARD, extractCard } from './extract.ts';
+import type { AppliedRecord } from '../shared/applied.ts';
+import { ANY_CARD, APPLY_SEL, extractCard } from './extract.ts';
 
 // ---------------------------------------------------------------------------
 // Search-results page. Observes cards, asks the worker to score them, paints
@@ -10,6 +11,8 @@ type State = 'pending' | Verdict;
 
 const states = new Map<string, State>();
 let settings: Settings | null = null;
+/** Jobs known to be applied to, so their badge can say so. */
+let applied = new Set<string>();
 
 const send = <T,>(msg: unknown): Promise<T> => chrome.runtime.sendMessage(msg) as Promise<T>;
 
@@ -36,7 +39,9 @@ function paint(el: HTMLElement, state: State): void {
     state.fitScore != null
       ? `${state.fitScore.toFixed(1)}${state.seniority ? ` · ${state.seniority}` : ''}`
       : '?';
-  setBadge(el, label, state.reason, colour);
+  const done = applied.has(state.jobId);
+  setBadge(el, done ? `${label} · Applied ✓` : label,
+    done ? `You have applied to this job.\n${state.reason}` : state.reason, colour);
 }
 
 function setBadge(el: HTMLElement, label: string, tooltip: string, colour: Colour): void {
@@ -188,10 +193,43 @@ function scheduleRescan(): void {
   rescanTimer = setTimeout(attachAll, 150) as unknown as number;
 }
 
+function repaint(): void {
+  for (const el of document.querySelectorAll<HTMLElement>(ANY_CARD)) {
+    const id = el.dataset['jobId'];
+    const st = id ? states.get(id) : undefined;
+    if (st && st !== 'pending') paint(el, st);
+  }
+}
+
+async function loadApplied(): Promise<void> {
+  const ids = await send<string[]>({ type: 'GET_APPLIED_IDS' }).catch(() => null);
+  if (!ids || (ids.length === applied.size && ids.every((id) => applied.has(id)))) return;
+  applied = new Set(ids);
+  repaint();
+}
+
+// Applying happens in another tab, so look again on coming back to this one.
+document.addEventListener('visibilitychange', () => { if (!document.hidden) void loadApplied(); });
+
+// Recommended jobs can be applied to in bulk without opening any of them.
+document.addEventListener('click', (e) => {
+  const el = e.target instanceof Element ? e.target : null;
+  if (!e.isTrusted || !el?.closest(APPLY_SEL.bulkButton)) return;
+  const records: AppliedRecord[] = [];
+  for (const card of document.querySelectorAll<HTMLElement>(ANY_CARD)) {
+    const jobId = card.dataset['jobId'];
+    if (jobId && card.querySelector(APPLY_SEL.bulkTick)) {
+      records.push({ jobId, status: 'clicked', via: 'naukri', at: Date.now() });
+    }
+  }
+  if (records.length) void send({ type: 'APPLIED_SEEN', records }).catch(() => {});
+}, true);
+
 async function boot(): Promise<void> {
   settings = await send<Settings>({ type: 'GET_SETTINGS' }).catch(() => null);
   if (settings && !settings.enabled) return;
 
+  void loadApplied();
   attachAll();
   new MutationObserver(scheduleRescan).observe(document.body, { childList: true, subtree: true });
 
@@ -199,11 +237,7 @@ async function boot(): Promise<void> {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local' || !changes['settings']) return;
     settings = changes['settings'].newValue as Settings;
-    for (const el of document.querySelectorAll<HTMLElement>(ANY_CARD)) {
-      const id = el.dataset['jobId'];
-      const st = id ? states.get(id) : undefined;
-      if (st && st !== 'pending') paint(el, st);
-    }
+    repaint();
   });
 }
 

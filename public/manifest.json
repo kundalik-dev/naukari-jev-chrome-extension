@@ -27,6 +27,11 @@
       "matches": ["https://www.naukri.com/job-listings-*"],
       "js": ["content/detail.js"],
       "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://www.naukri.com/myapply/historypage*"],
+      "js": ["content/applied.js"],
+      "run_at": "document_idle"
     }
   ],
   "options_page": "options/index.html",

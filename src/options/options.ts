@@ -274,6 +274,7 @@ function describe(p: ParsedBackup): string {
   const parts = ([
     [s.jobs, 'jobs'], [s.companies, 'companies'], [s.cards, 'seen cards'],
     [s.labels, 'calibration labels'], [s.verdicts, 'cached scores'], [s.analyses, 'deep analyses'],
+    [s.applied, 'applications'],
   ] as const).flatMap(([rows, name]) => (rows ? [`${rows.length} ${name}`] : []));
   parts.push(p.settings
     ? `settings ${p.hasApiKey ? 'with an API key' : 'without an API key'}`

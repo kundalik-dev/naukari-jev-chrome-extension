@@ -6,16 +6,18 @@ import { errorVerdict, toVerdict } from '../shared/verdict.ts';
 import { heuristicScore } from '../shared/heuristic.ts';
 import { decideColour } from '../shared/verdict.ts';
 import {
-  bumpStats, captureCompany, clearCache, clearCorpus, clearDb, clearLabels, deleteCompany,
-  deleteJob, getAnswers, getCachedAnalysis, getCachedVerdict, getCards, getCompanies, getJob,
+  addApplied, bumpStats, captureCompany, clearCache, clearCorpus, clearDb, clearLabels, deleteCompany,
+  deleteJob, getAnswers, getApplied, getCachedAnalysis, getCachedVerdict, getCards, getCompanies, getJob,
   getJobs, getLabels, getSettings, getStats, hashProfile, patchJob, putAnalysis, putAnswers,
-  putJob, putVerdict, refreshCompanyCounts, rememberCard, resetStats, saveSettings,
+  putJob, putVerdict, refreshCompanyCounts, rememberCard, resetStats, saveSettings, setApplied,
   setCompanyType, setLabel, upsertCompany,
 } from './store.ts';
 import {
   COMPANY_TYPE_LABEL, companyEvidence, detailText, extractContacts, isPendingAnalysis,
   mergeList, toJobRecord, type CompanyType, type Contacts,
 } from '../shared/db.ts';
+import { announceDbChange } from '../shared/live.ts';
+import { naukriUrl } from '../shared/url.ts';
 import { fitThresholds, type Label, type LabelledCard } from '../shared/calibrate.ts';
 
 // ---------------------------------------------------------------------------
@@ -60,6 +62,7 @@ async function capture(job: JobCard, verdict: Verdict, analysis?: DeepAnalysis |
     emails: contacts.emails,
     phones: contacts.phones,
   });
+  announceDbChange();
 }
 
 /**
@@ -193,7 +196,7 @@ function scrapeInTab(job: JobCard): Promise<JobDetail> {
     if (since < TAB_COOLDOWN_MS) await delay(TAB_COOLDOWN_MS - since);
     lastTabAt = Date.now();
 
-    const tab = await chrome.tabs.create({ url: job.url, active: false });
+    const tab = await chrome.tabs.create({ url: naukriUrl(job.url), active: false });
     try {
       return await new Promise<JobDetail>((resolve, reject) => {
         const timer = setTimeout(() => {
@@ -243,6 +246,7 @@ async function deep(job: JobCard): Promise<DeepAnalysis> {
       if (v) await capture(job, v, analysis);
     }
     await captureDetail(job, detail);
+    announceDbChange();
   })();
 
   return analysis;
@@ -270,7 +274,7 @@ async function getCorpus() {
   ]);
   cards.sort((a, b) => b.seenAt - a.seenAt);
   return {
-    cards,
+    cards: cards.map((c) => ({ ...c, url: naukriUrl(c.url) })),
     labels,
     scoredIds: Object.keys(answers),
     thresholds: s.thresholds,
@@ -349,13 +353,18 @@ async function runFit(onProgress?: (done: number, total: number) => void) {
 // --- the saved-jobs page's data -------------------------------------------
 
 async function getDb() {
-  const [jobs, companies, s, stats] = await Promise.all([
-    getJobs(), refreshCompanyCounts(), getSettings(), getStats(),
+  const [jobs, companies, s, stats, applied] = await Promise.all([
+    getJobs(), refreshCompanyCounts(), getSettings(), getStats(), getApplied(),
   ]);
+  const appliedTo = new Map(applied.filter((a) => a.status !== 'dismissed').map((a) => [a.jobId, a]));
   jobs.sort((a, b) => b.scoredAt - a.scoredAt);
   companies.sort((a, b) => b.jobCount - a.jobCount || a.name.localeCompare(b.name));
   return {
-    jobs, companies,
+    // Rows saved before links were made absolute still hold relative ones.
+    jobs: jobs.map((j) => ({
+      ...j, url: naukriUrl(j.url), applied: appliedTo.get(j.jobId) ?? null,
+    })),
+    companies,
     captureEnabled: s.captureEnabled,
     captureContacts: s.captureContacts,
     hasKey: Boolean(s.apiKey),
@@ -555,6 +564,26 @@ chrome.runtime.onMessage.addListener((msg: Msg, _sender, reply: Reply) => {
       deleteJob(msg.jobId)
         .then(() => refreshCompanyCounts())
         .then(() => reply({ ok: true }));
+      return true;
+
+    case 'APPLIED_SEEN':
+      void (async () => {
+        if (!(await getSettings()).captureEnabled) return;
+        if (await addApplied(msg.records)) announceDbChange();
+      })();
+      return false;
+
+    case 'SET_APPLIED':
+      setApplied({
+        jobId: msg.jobId, status: msg.applied ? 'applied' : 'dismissed', via: 'manual', at: Date.now(),
+      }).then(
+        () => reply({ ok: true }),
+        (e) => reply({ ok: false, error: String(e) }),
+      );
+      return true;
+
+    case 'GET_APPLIED_IDS':
+      getApplied().then((rows) => reply(rows.filter((r) => r.status === 'applied').map((r) => r.jobId)));
       return true;
 
     case 'UPSERT_COMPANY':
